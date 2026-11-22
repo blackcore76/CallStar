@@ -12,8 +12,8 @@ android {
         applicationId "com.blackcore.callstar"
         minSdk 30
         targetSdk 36
-        versionCode 112
-        versionName "1.1.2"
+        versionCode 113
+        versionName "1.1.3"
     }
 
     signingConfigs {
@@ -80,6 +80,8 @@ dependencies {
 
     // 새 버전 안내: 폰 안의 Play 스토어 앱에 묻기만 함(인터넷 권한 불필요)
     implementation 'com.google.android.play:app-update:2.1.0'
+    // app-update가 달고 오는 오래된 fragment 1.0.0(Play SDK 경고) 대신 최신 버전 사용
+    implementation 'androidx.fragment:fragment:1.8.5'
 
     def composeBom = platform('androidx.compose:compose-bom:2024.09.02')
     implementation composeBom
