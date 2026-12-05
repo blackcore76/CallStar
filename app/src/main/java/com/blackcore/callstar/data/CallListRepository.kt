@@ -21,15 +21,26 @@ object CallListRepository {
     suspend fun load(context: Context): List<CallRow> = withContext(Dispatchers.IO) {
         val recs = CallRecordingFinder.queryCallRecordings(context)   // 전체, 최신순
         val dao = AppDatabase.get(context).ratingDao()
-        val ratings = dao.getAllOnce().associate { it.mediastoreId to it.rating }
+        val all = dao.getAllOnce()
 
-        // 재매칭: 현재 파일 목록에 없는 별점 행 제거
-        val presentIds = recs.map { it.id }.toHashSet()
-        val stale = ratings.keys.filter { it !in presentIds }
+        // 재매칭: 현재 파일 목록에 없거나, 번호는 같은데 이름이 다른(=다른 파일) 별점 행 제거.
+        // 폰 업데이트·기기 이전·미디어 저장소 초기화로 MediaStore 번호가 새로 매겨지면
+        // 예전 표시가 엉뚱한 통화를 가리킬 수 있어서, 이름까지 같아야 같은 파일로 본다.
+        val nameById = recs.associate { it.id to it.displayName }
+        val stale = all.filter { !sameFile(it, nameById[it.mediastoreId]) }.map { it.mediastoreId }
         if (stale.isNotEmpty()) dao.deleteByIds(stale)
+        val ratings = all.filter { it.mediastoreId !in stale.toHashSet() }
+            .associate { it.mediastoreId to it.rating }
 
         recs.map { CallRow(it, ratings[it.id]) }
     }
+
+    /**
+     * 저장된 표시가 지금 그 번호의 파일과 같은 파일인지.
+     * 이름이 비어 있는 옛 기록은 목록 표시용으로만 인정한다(자동 정리는 따로 더 엄격히 거른다).
+     */
+    fun sameFile(r: RatingEntity, currentName: String?): Boolean =
+        currentName != null && (r.displayName.isBlank() || r.displayName == currentName)
 
     /** 삭제 확정 후 DB 별점도 정리 (MediaStore 에서 사라지면 다음 load 에서도 정리되지만 즉시 반영) */
     suspend fun forgetRatings(context: Context, ids: List<Long>) = withContext(Dispatchers.IO) {

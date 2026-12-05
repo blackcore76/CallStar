@@ -115,6 +115,9 @@ object AppPrefs {
     private const val K_AC_LAST = "autoclean_last_run"  // 마지막 실행 epoch millis
 
     fun autoCleanEnabled(c: Context) = sp(c).getBoolean(K_AC_ENABLED, false)
+    /** 자동 정리 안내(30일 뒤 시스템 완전 삭제)에 동의하고 켠 마지막 시각. 폰 안에만 저장. */
+    fun autoCleanAgreedAt(c: Context) = sp(c).getLong("ac_agreed_at", 0L)
+    fun setAutoCleanAgreedAt(c: Context, v: Long) = sp(c).edit().putLong("ac_agreed_at", v).apply()
     fun setAutoCleanEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean(K_AC_ENABLED, v).apply()
     fun autoCleanDow(c: Context) = sp(c).getInt(K_AC_DOW, java.util.Calendar.SUNDAY)
     fun setAutoCleanDow(c: Context, v: Int) = sp(c).edit().putInt(K_AC_DOW, v).apply()

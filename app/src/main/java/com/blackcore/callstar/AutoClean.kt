@@ -98,13 +98,21 @@ object AutoClean {
 
     data class Target(val id: Long, val name: String, val size: Long)
 
-    /** 지금 휴지통으로 보낼 대상: △정리후보이고 아직 실제로 있는 통화녹음. */
-    fun targets(context: Context): List<Target> {
+    /** 예약 정리는 △로 표시한 지 이만큼 지난 것만(잘못 누른 걸 되돌릴 시간). */
+    const val MIN_AGE_MS = 24 * 3_600_000L
+
+    /**
+     * 지금 휴지통으로 보낼 대상: △정리후보이고 아직 실제로 있는 통화녹음.
+     * - 저장된 이름과 지금 파일 이름이 **정확히 같을 때만**(번호가 새로 매겨져 다른 파일을 가리키는 사고 방지).
+     * - minAgeMs: 표시한 지 이 시간이 지난 것만(예약 정리 = 24시간, "지금 정리" = 0).
+     */
+    fun targets(context: Context, minAgeMs: Long = 0L, now: Long = System.currentTimeMillis()): List<Target> {
         val later = runBlocking { AppDatabase.get(context).ratingDao().getAllOnce() }
-            .filter { it.rating == Rating.LATER }.map { it.mediastoreId }.toHashSet()
+            .filter { it.rating == Rating.LATER && it.displayName.isNotBlank() && it.ratedAt <= now - minAgeMs }
+            .associate { it.mediastoreId to it.displayName }
         if (later.isEmpty()) return emptyList()
         return CallRecordingFinder.queryCallRecordings(context)
-            .filter { it.id in later }
+            .filter { later[it.id] == it.displayName }
             .map { Target(it.id, it.displayName, it.sizeBytes) }
     }
 
@@ -113,8 +121,8 @@ object AutoClean {
         AppPrefs.setAutoCleanLastRun(context, System.currentTimeMillis())
         try {
             if (!AppPrefs.isPremium(context) || !AppPrefs.autoCleanEnabled(context)) return
-            val list = targets(context)
-            Log.d(TAG, "대상 ${list.size}건")
+            val list = targets(context, MIN_AGE_MS)
+            Log.d(TAG, "대상 ${list.size}건 (표시 후 24시간 지난 것만)")
             if (list.isEmpty()) return
             if (canManageMedia(context)) {
                 trashSilently(context, list)
@@ -203,7 +211,7 @@ object AutoClean {
         if (!NotificationHelper.canPost(context)) return
         ensureChannel(context)
         val title = "${periodLabel(context)} 통화서랍 ${count}건 정리 · ${fmtBytes(bytes)} 확보"
-        val text = "휴지통에 30일 보관 후 완전 삭제돼요 · 탭해서 되살리기"
+        val text = "휴지통에 30일 보관 후 시스템이 완전 삭제해요 · 탭해서 되살리기 (앱을 지우면 되살릴 수 없어요)"
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_rating)
             .setContentTitle(title)

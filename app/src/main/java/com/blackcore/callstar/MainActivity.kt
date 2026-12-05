@@ -317,23 +317,32 @@ private fun CallStarApp(
     ) { result ->
         val deleted = pendingDelete
         scope.launch {
-            // 시스템이 실제 삭제를 마쳤으므로 DB 별점도 정리하고 목록 새로고침
-            CallListRepository.forgetRatings(ctx, deleted)
+            // 실제로 옮겨졌을 때만 표시 정리(취소했는데 ★/△가 사라지던 문제 수정)
+            if (result.resultCode == android.app.Activity.RESULT_OK) CallListRepository.forgetRatings(ctx, deleted)
             selected = selected - deleted.toSet()
             pendingDelete = emptyList()
             rows = CallListRepository.load(ctx)
             NotificationHelper.reconcile(ctx, rows.filter { it.rating == null }.map { it.recording.id }.toSet())
             status = if (result.resultCode == android.app.Activity.RESULT_OK)
-                "삭제 완료" else "삭제 취소됨 (남아있는 파일은 그대로)"
+                "휴지통으로 옮겼어요 · 30일 안에 설정 > 정리된 통화에서 되살릴 수 있어요"
+            else "취소했어요 (파일은 그대로예요)"
         }
+    }
+
+    // 🗑 삭제 = 휴지통(30일 보관). 미디어 관리 권한이 있으면 시스템이 묻지 않으므로 우리가 먼저 묻는다.
+    var confirmTrash by remember { mutableStateOf<List<Long>?>(null) }
+
+    fun doTrash(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        pendingDelete = ids
+        val uris = ids.map { ContentUris.withAppendedId(AUDIO_COLLECTION, it) }
+        val pi = MediaStore.createTrashRequest(ctx.contentResolver, uris, true)
+        deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
     }
 
     fun requestDelete(ids: List<Long>) {
         if (ids.isEmpty()) return
-        pendingDelete = ids
-        val uris = ids.map { ContentUris.withAppendedId(AUDIO_COLLECTION, it) }
-        val pi = MediaStore.createDeleteRequest(ctx.contentResolver, uris)
-        deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+        if (AutoClean.canManageMedia(ctx)) confirmTrash = ids else doTrash(ids)
     }
 
     // 선택한 여러 통화에 별점 일괄 적용 (중요면 플러스 백업도 각각 시도)
@@ -614,6 +623,26 @@ private fun CallStarApp(
             )
         }
         } // else (설정 열려있지 않을 때만 목록/일괄바 표시)
+    }
+
+    confirmTrash?.let { ids ->
+        AlertDialog(
+            onDismissRequest = { confirmTrash = null },
+            title = { Text("휴지통으로 옮길까요?") },
+            text = {
+                Text(
+                    "통화녹음 ${ids.size}건을 휴지통으로 옮겨요.\n" +
+                        "30일 동안은 설정 > 정리된 통화에서 되살릴 수 있고, " +
+                        "그 뒤에는 안드로이드 시스템이 완전히 삭제해요.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmTrash = null; doTrash(ids) }) {
+                    Text("휴지통으로", color = DeleteRed)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmTrash = null }) { Text("취소") } },
+        )
     }
 
     // 항목 탭 → 중요/정리후보/평가해제/삭제 지정
@@ -1125,6 +1154,8 @@ private fun BackupBrowser(modifier: Modifier = Modifier, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf<BackupFile?>(null) }   // 원본 없는 경우: 백업본만 삭제 확인
     // 원본까지 지울 때 쓰는 시스템 삭제창 대기 상태 (백업본, 원본 id)
     var pendingFull by remember { mutableStateOf<Pair<BackupFile, Long>?>(null) }
+    // 원본이 있을 때 우리 확인창(원본 휴지통 + 백업본 삭제를 분명히 알림)
+    var confirmFull by remember { mutableStateOf<Pair<BackupFile, CallRecording>?>(null) }
 
     fun stopPlay() { player.stop(); playing = false; posMs = 0; durMs = 0 }
 
@@ -1150,16 +1181,21 @@ private fun BackupBrowser(modifier: Modifier = Modifier, onBack: () -> Unit) {
         }
     }
 
-    // 🗑 삭제 요청: 원본 있으면 시스템창(원본+백업+평가), 없으면 백업본만 확인 후 삭제
+    // 원본은 휴지통(30일), 확정되면 백업본 삭제
+    fun doFullDelete(f: BackupFile, original: CallRecording) {
+        pendingFull = f to original.id
+        val pi = MediaStore.createTrashRequest(ctx.contentResolver, listOf(original.uri), true)
+        deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+    }
+
+    // 🗑 삭제 요청: 원본 있으면 우리 확인창 → 원본 휴지통 + 백업본 삭제, 없으면 백업본만 확인 후 삭제
     fun requestFullDelete(f: BackupFile) {
         scope.launch {
             val original = withContext(Dispatchers.IO) {
                 CallRecordingFinder.findByDisplayName(ctx, f.name)
             }
             if (original != null) {
-                pendingFull = f to original.id
-                val pi = MediaStore.createDeleteRequest(ctx.contentResolver, listOf(original.uri))
-                deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                confirmFull = f to original
             } else {
                 confirmDelete = f   // 원본 없음(백업본이 유일본) → 자체 확인창
             }
@@ -1295,6 +1331,28 @@ private fun BackupBrowser(modifier: Modifier = Modifier, onBack: () -> Unit) {
                 item { Spacer(Modifier.height(8.dp)) }
             }
         }
+    }
+
+    // 원본도 있는 경우: 무엇이 어떻게 지워지는지 먼저 분명히 알린다
+    confirmFull?.let { (f, original) ->
+        val shortName = f.name.removePrefix("통화 녹음 ").removePrefix("통화 ")
+        AlertDialog(
+            onDismissRequest = { confirmFull = null },
+            title = { Text("원본과 백업본을 함께 지울까요?") },
+            text = {
+                Text(
+                    "‘$shortName’\n\n" +
+                        "· 원본: 휴지통으로 옮겨요. 30일 동안 정리된 통화에서 되살릴 수 있어요.\n" +
+                        "· 백업본: 바로 삭제돼요. 되돌릴 수 없어요.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmFull = null; doFullDelete(f, original) }) {
+                    Text("둘 다 지우기", color = DeleteRed)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmFull = null }) { Text("취소") } },
+        )
     }
 
     // 원본이 이미 없는 경우(백업본이 유일본): 자체 확인 후 백업본만 삭제
@@ -1551,6 +1609,7 @@ private fun AutoCleanSection(onOpenTrash: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf(AppPrefs.autoCleanEnabled(ctx)) }
+    var askEnable by remember { mutableStateOf(false) }
     var dow by remember { mutableStateOf(AppPrefs.autoCleanDow(ctx)) }
     var hour by remember { mutableStateOf(AppPrefs.autoCleanHour(ctx)) }
     var weeks by remember { mutableStateOf(AppPrefs.autoCleanWeeks(ctx)) }
@@ -1584,12 +1643,39 @@ private fun AutoCleanSection(onOpenTrash: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("정리후보 자동 정리", style = typography.titleSmall)
             Text(
-                "정한 요일 새벽에 △정리후보를 휴지통으로 옮겨요 (30일 뒤 완전 삭제)",
+                "정한 요일 새벽에 표시한 지 하루 지난 △정리후보를 휴지통으로 옮겨요 (30일 뒤 시스템이 완전 삭제)",
                 style = typography.bodySmall,
                 color = Color(0xFF9E9E9E),
             )
         }
-        Switch(checked = enabled, onCheckedChange = { enabled = it; save() })
+        Switch(checked = enabled, onCheckedChange = {
+            // 켤 때는 무엇이 언제 어떻게 지워지는지 먼저 확인받는다. 끌 때는 바로.
+            if (it) askEnable = true else { enabled = false; save() }
+        })
+    }
+
+    if (askEnable) {
+        AlertDialog(
+            onDismissRequest = { askEnable = false },
+            title = { Text("자동 정리를 켤까요?") },
+            text = {
+                Text(
+                    "· 정한 요일 새벽에, △정리후보로 표시한 지 24시간이 지난 통화녹음을 휴지통으로 옮겨요.\n" +
+                        "· 휴지통에서는 30일 동안 설정 > 정리된 통화에서 되살릴 수 있어요.\n" +
+                        "· 30일이 지나면 안드로이드 시스템이 완전히 삭제해요. 그 뒤에는 통화서랍을 포함해 누구도 되살릴 수 없어요.\n" +
+                        "· 통화서랍을 지우면 휴지통의 통화를 되살릴 수 없어요.\n\n" +
+                        "남겨야 할 통화는 ★중요로 표시하거나 따로 백업해 주세요.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askEnable = false
+                    AppPrefs.setAutoCleanAgreedAt(ctx, System.currentTimeMillis())
+                    enabled = true; save()
+                }) { Text("이해했고 켤게요") }
+            },
+            dismissButton = { TextButton(onClick = { askEnable = false }) { Text("취소") } },
+        )
     }
 
     if (enabled) {
@@ -1656,7 +1742,7 @@ private fun AutoCleanSection(onOpenTrash: () -> Unit) {
             text = {
                 Text(
                     "△정리후보 ${pendingCount}건(${AutoClean.fmtBytes(pendingBytes)})을 휴지통으로 옮겨요.\n" +
-                        "30일 동안은 \"정리된 통화\"에서 되살릴 수 있어요.",
+                        "30일 동안은 \"정리된 통화\"에서 되살릴 수 있고, 그 뒤에는 안드로이드 시스템이 완전히 삭제해요.",
                 )
             },
             confirmButton = {
@@ -1748,7 +1834,7 @@ private fun TrashBrowser(modifier: Modifier = Modifier, onBack: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text("정리된 통화", style = typography.headlineSmall)
                 Text(
-                    "휴지통에 30일 보관 후 완전 삭제돼요 · 골라서 되살릴 수 있어요",
+                    "휴지통에 30일 보관 후 시스템이 완전 삭제해요 · 골라서 되살릴 수 있어요\n앱을 지우면 되살릴 수 없으니, 필요한 통화는 미리 되살려 주세요",
                     style = typography.bodySmall,
                     color = Color(0xFF9E9E9E),
                 )

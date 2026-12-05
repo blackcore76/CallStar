@@ -20,8 +20,11 @@ import kotlinx.coroutines.launch
  *
  * 왜 필요한가: 오버레이(WindowManager)는 백그라운드 컨텍스트라 시스템 삭제 확인
  * 다이얼로그(IntentSender)를 직접 못 띄운다. 이 액티비티가 잠깐 떠서
- * MediaStore.createDeleteRequest 의 확인창을 대신 실행하고, 끝나면 스스로 닫힌다.
- * (투명 테마라 화면엔 시스템 삭제창만 보인다.)
+ * MediaStore 휴지통 요청의 확인창을 대신 실행하고, 끝나면 스스로 닫힌다.
+ * (투명 테마라 화면엔 시스템 확인창만 보인다.)
+ *
+ * 1.1.4부터 🗑 삭제도 완전 삭제가 아니라 **휴지통(30일 보관)** 으로 보낸다 →
+ * 잘못 눌러도 "정리된 통화"에서 되살릴 수 있다.
  */
 class DeleteRequestActivity : ComponentActivity() {
 
@@ -62,7 +65,12 @@ class DeleteRequestActivity : ComponentActivity() {
                 Thread { AutoClean.onTrashed(applicationContext, done) }.start()
                 finish()
             } else if (result.resultCode == RESULT_OK) {
-                Log.d(TAG, "삭제 확정: $targetIds")
+                Log.d(TAG, "휴지통 이동(🗑): $targetIds")
+                android.widget.Toast.makeText(
+                    applicationContext,
+                    "휴지통으로 옮겼어요 · 30일 안에 설정 > 정리된 통화에서 되살릴 수 있어요",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
                 lifecycleScope.launch {
                     CallListRepository.forgetRatings(applicationContext, targetIds)
                     finish()
@@ -103,10 +111,11 @@ class DeleteRequestActivity : ComponentActivity() {
         }
         val uris: List<Uri> = ids.map { ContentUris.withAppendedId(collection, it) }
         try {
-            val pi = MediaStore.createDeleteRequest(contentResolver, uris)
+            // 완전 삭제 대신 휴지통(30일 보관)
+            val pi = MediaStore.createTrashRequest(contentResolver, uris, true)
             launcher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
         } catch (e: Exception) {
-            Log.e(TAG, "삭제 요청 실패", e)
+            Log.e(TAG, "휴지통 요청 실패", e)
             finish()
         }
     }
