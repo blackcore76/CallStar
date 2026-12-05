@@ -204,6 +204,15 @@ private fun openAppDetails(ctx: Context) {
 }
 
 /** 전화 앱의 통화 설정 화면(갤럭시는 여기 안에 '통화 녹음'이 있다). 안 되면 전화 앱만 연다. */
+const val TERMS_URL = "https://blackcore76.github.io/CallStar/terms.html"
+const val PRIVACY_URL = "https://blackcore76.github.io/CallStar/privacy-policy.html"
+
+private fun openWeb(ctx: Context, url: String) {
+    try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {}
+}
+
 private fun openCallSettings(ctx: Context) {
     try {
         ctx.startActivity(Intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS))
@@ -318,7 +327,10 @@ private fun CallStarApp(
         val deleted = pendingDelete
         scope.launch {
             // 실제로 옮겨졌을 때만 표시 정리(취소했는데 ★/△가 사라지던 문제 수정)
-            if (result.resultCode == android.app.Activity.RESULT_OK) CallListRepository.forgetRatings(ctx, deleted)
+            if (result.resultCode == android.app.Activity.RESULT_OK) {
+                CallListRepository.forgetRatings(ctx, deleted)
+                TrashNotice.rescheduleAsync(ctx)
+            }
             selected = selected - deleted.toSet()
             pendingDelete = emptyList()
             rows = CallListRepository.load(ctx)
@@ -394,7 +406,7 @@ private fun CallStarApp(
     // 자동 정리 결과 알림 탭 → "정리된 통화" 화면
     LaunchedEffect(openTrashSignal) { if (openTrashSignal > 0L) { showSettings = false; showTrash = true } }
     // 앱을 열 때마다 자동 정리 예약을 다시 맞춘다(업데이트·설정 변경 대비)
-    LaunchedEffect(Unit) { AutoClean.reschedule(ctx) }
+    LaunchedEffect(Unit) { AutoClean.reschedule(ctx); TrashNotice.rescheduleAsync(ctx, checkNow = true) }
 
     if (showTrash) {
         TrashBrowser(modifier = modifier, onBack = { showTrash = false; refresh() })
@@ -909,6 +921,7 @@ private fun SettingsPanel(
     onOpenTrash: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val ctx = LocalContext.current
     Card(modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(
             Modifier
@@ -1087,6 +1100,13 @@ private fun SettingsPanel(
                     )
                 }
             }
+
+            // 이용 안내 · 개인정보처리방침 (GitHub Pages)
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { openWeb(ctx, TERMS_URL) }) { Text("이용 안내") }
+                TextButton(onClick = { openWeb(ctx, PRIVACY_URL) }) { Text("개인정보처리방침") }
+            }
         }
     }
 }
@@ -1176,6 +1196,7 @@ private fun BackupBrowser(modifier: Modifier = Modifier, onBack: () -> Unit) {
                     try { bf.doc.delete() } catch (_: Exception) {}   // 백업본 조용히 삭제
                 }
                 CallListRepository.forgetRatings(ctx, listOf(originalId))   // ★중요 평가도 해제
+                TrashNotice.rescheduleAsync(ctx)
                 files = files.filterNot { it.doc.uri == bf.doc.uri }
             }
         }
@@ -1663,8 +1684,9 @@ private fun AutoCleanSection(onOpenTrash: () -> Unit) {
                     "· 정한 요일 새벽에, △정리후보로 표시한 지 24시간이 지난 통화녹음을 휴지통으로 옮겨요.\n" +
                         "· 휴지통에서는 30일 동안 설정 > 정리된 통화에서 되살릴 수 있어요.\n" +
                         "· 30일이 지나면 안드로이드 시스템이 완전히 삭제해요. 그 뒤에는 통화서랍을 포함해 누구도 되살릴 수 없어요.\n" +
-                        "· 통화서랍을 지우면 휴지통의 통화를 되살릴 수 없어요.\n\n" +
-                        "남겨야 할 통화는 ★중요로 표시하거나 따로 백업해 주세요.",
+                        "· 통화서랍을 지우면 휴지통의 통화를 되살릴 수 없어요.\n" +
+                        "· 완전 삭제 3일 전에 알림으로 한 번 더 알려 드려요.\n\n" +
+                        "남겨야 할 통화는 ★중요로 표시하거나 따로 백업해 주세요. (설정 맨 아래 이용 안내)",
                 )
             },
             confirmButton = {

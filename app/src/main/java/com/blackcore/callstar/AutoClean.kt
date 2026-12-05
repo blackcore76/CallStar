@@ -180,6 +180,7 @@ object AutoClean {
         if (done.isEmpty()) return
         runBlocking { AppDatabase.get(context).ratingDao().deleteByIds(done.map { it.id }) }
         showResult(context, done.size, done.sumOf { it.size })
+        TrashNotice.reschedule(context)   // 완전 삭제 3일 전 안내 예약
     }
 
     // ── 알림 ──────────────────────────────────────────────
@@ -269,8 +270,10 @@ class AutoCleanReceiver : BroadcastReceiver() {
 class AutoCleanBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED ->
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 AutoClean.reschedule(context.applicationContext)
+                TrashNotice.rescheduleAsync(context)
+            }
         }
     }
 }

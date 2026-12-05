@@ -71,6 +71,7 @@ class DeleteRequestActivity : ComponentActivity() {
                     "휴지통으로 옮겼어요 · 30일 안에 설정 > 정리된 통화에서 되살릴 수 있어요",
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
+                TrashNotice.rescheduleAsync(applicationContext)
                 lifecycleScope.launch {
                     CallListRepository.forgetRatings(applicationContext, targetIds)
                     finish()

@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>통화서랍 — 이용 안내</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f1513; color: #dee4e1;
+            line-height: 1.7; padding: 40px 20px;
+        }
+        .container { max-width: 640px; margin: 0 auto; }
+        h1 { font-size: 24px; color: #fff; margin-bottom: 8px; }
+        .subtitle { color: #8aa; font-size: 14px; margin-bottom: 32px; }
+        h2 { font-size: 18px; color: #4db6ac; margin: 30px 0 10px; }
+        p, li { font-size: 15px; margin-bottom: 12px; }
+        ul { padding-left: 20px; }
+        .section { border-top: 1px solid #263230; padding-top: 22px; margin-top: 8px; }
+        a { color: #4db6ac; }
+        strong { color: #fff; }
+        .lang-toggle { margin-bottom: 28px; }
+        .lang-toggle button {
+            background: none; border: 1px solid #33403c; color: #9aa5a1;
+            padding: 6px 16px; border-radius: 6px; cursor: pointer; margin-right: 8px; font-size: 13px;
+        }
+        .lang-toggle button.active { border-color: #00897b; color: #fff; }
+        .en { display: none; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="lang-toggle">
+        <button id="btn-ko" onclick="showLang('ko')" class="active">한국어</button>
+        <button id="btn-en" onclick="showLang('en')">English</button>
+    </div>
+
+    <!-- 한국어 -->
+        <div class="ko">
+        <h1>통화서랍 — 이용 안내</h1>
+        <p class="subtitle">시행일: 2026년 12월 5일 (앱 버전 1.1.5부터)</p>
+
+        <p>이 안내는 <strong>통화서랍</strong>("본 앱")을 쓰실 때 꼭 알아 두셔야 할 내용, 특히 <strong>통화녹음 정리·삭제</strong>가 어떻게 이루어지는지를 설명합니다. 본 앱을 설치하고 사용하시면 이 안내에 동의하신 것으로 봅니다.</p>
+
+        <div class="section">
+            <h2>1. 본 앱이 하는 일</h2>
+            <ul>
+                <li>본 앱은 통화를 <strong>녹음하지 않습니다.</strong> 스마트폰 기본 통화녹음이 저장한 파일에 중요도(★중요 / △정리후보)를 표시하고, 정리·백업하도록 돕는 관리 도구입니다.</li>
+                <li>본 앱은 <strong>무료</strong>로 제공되며, 광고와 결제가 없습니다.</li>
+                <li>모든 처리는 이용자의 기기 안에서만 이루어지고, 인터넷으로 전송되는 정보가 없습니다. 자세한 내용은 <a href="privacy-policy.html">개인정보처리방침</a>을 참고해 주세요.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>2. 표시와 정리는 이용자가 직접 선택합니다</h2>
+            <ul>
+                <li>★중요 · △정리후보 · 🗑삭제 표시는 <strong>이용자가 직접</strong> 누릅니다. 본 앱이 스스로 △정리후보나 삭제를 고르지 않습니다. (이용자가 등록한 이름·번호를 ★중요로 자동 표시하는 기능만 있습니다.)</li>
+                <li>🗑삭제는 바로 지우지 않고 <strong>안드로이드 휴지통</strong>으로 옮기며, 안드로이드 또는 본 앱의 확인 창을 거칩니다.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>3. 자동 정리</h2>
+            <ul>
+                <li>자동 정리는 <strong>처음에 꺼져 있으며</strong>, 이용자가 직접 켤 때 안내 내용을 확인해야 켜집니다.</li>
+                <li>켜 두면 이용자가 정한 요일 새벽에, <strong>△정리후보로 표시한 지 24시간이 지난</strong> 통화녹음만 휴지통으로 옮깁니다.</li>
+                <li>표시할 때 저장한 파일 이름과 지금 파일 이름이 다르면(폰 업데이트·기기 이전 등으로 파일 번호가 바뀐 경우) 정리하지 않습니다.</li>
+                <li>정리한 뒤에는 "N건 정리" 결과 알림을 보내 드립니다.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>4. 휴지통과 완전 삭제</h2>
+            <ul>
+                <li>휴지통으로 옮긴 통화녹음은 <strong>30일 동안</strong> 앱의 설정 &gt; 정리된 통화에서 되살릴 수 있습니다.</li>
+                <li>30일이 지나면 <strong>안드로이드 시스템이 완전히 삭제</strong>합니다. 완전히 삭제된 파일은 본 앱을 포함해 누구도 되살릴 수 없습니다.</li>
+                <li>완전 삭제 <strong>3일 전에</strong> 알림으로 한 번 더 알려 드립니다. (알림을 꺼 두셨거나 기기 상태에 따라 알림이 늦거나 오지 않을 수 있습니다.)</li>
+                <li><strong>본 앱을 삭제하면</strong> 휴지통에 있는 통화녹음을 본 앱에서 되살릴 수 없습니다. 앱을 지우기 전에 필요한 통화를 먼저 되살려 주세요.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>5. 중요한 통화는 따로 보관해 주세요</h2>
+            <p>꼭 남겨야 하는 통화는 ★중요로 표시하거나, 백업 기능 또는 별도 저장 장치에 보관해 주세요. 휴대폰 고장·초기화·분실, 제조사 기능 변경 등으로 기기 안의 파일이 사라질 수 있습니다.</p>
+        </div>
+
+        <div class="section">
+            <h2>6. 책임의 한계</h2>
+            <p>본 앱은 무료로 제공됩니다. 다음으로 생긴 손실에 대해서는 관련 법령이 허용하는 범위에서 개발자가 책임을 지지 않습니다.</p>
+            <ul>
+                <li>이용자가 직접 표시·선택·확인한 정리 또는 삭제, 이용자가 켠 자동 정리의 결과</li>
+                <li>휴지통 보관 기간(30일)이 지난 뒤 안드로이드 시스템이 한 완전 삭제</li>
+                <li>본 앱 삭제, 기기 고장·초기화·분실, 운영체제·제조사 동작으로 인한 파일 손실</li>
+            </ul>
+            <p>다만 개발자의 <strong>고의 또는 중대한 과실</strong>로 생긴 손해에는 위 내용이 적용되지 않습니다.</p>
+        </div>
+
+        <div class="section">
+            <h2>7. 안내의 변경</h2>
+            <p>이 안내가 바뀌면 이 페이지와 앱 업데이트 내용으로 알려 드립니다.</p>
+        </div>
+
+        <div class="section">
+            <h2>8. 문의</h2>
+            <p>이용 중 궁금한 점이나 불편한 점: <a href="mailto:blackcore@gmail.com">blackcore@gmail.com</a></p>
+        </div>
+    </div>
+
+    <div class="en">
+        <h1>CallStar (통화서랍) — Terms of Use</h1>
+        <p class="subtitle">Effective: December 5, 2026 (from app version 1.1.5)</p>
+
+        <p>These terms explain what you should know when using <strong>통화서랍</strong> ("the App"), especially how cleanup and deletion of call recordings work. By installing and using the App you agree to these terms.</p>
+
+        <div class="section">
+            <h2>1. What the App does</h2>
+            <ul>
+                <li>The App <strong>does not record calls.</strong> It lets you mark recordings saved by your phone's built-in call recorder (★Important / △Cleanup candidate) and helps you organize and back them up.</li>
+                <li>The App is <strong>free</strong>, with no ads and no payments.</li>
+                <li>Everything happens on your device; nothing is sent over the internet. See the <a href="privacy-policy.html">Privacy Policy</a>.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>2. You choose what to mark and remove</h2>
+            <ul>
+                <li>Marks (★ / △ / 🗑) are <strong>chosen by you</strong>. The App never picks cleanup candidates or deletions by itself (it can only auto-mark ★Important for names/numbers you register).</li>
+                <li>🗑 moves a recording to the <strong>Android trash</strong>, not permanent deletion, after a confirmation dialog.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>3. Auto cleanup</h2>
+            <ul>
+                <li>Auto cleanup is <strong>off by default</strong> and turns on only after you confirm the notice.</li>
+                <li>When on, it moves to trash only recordings marked △ <strong>at least 24 hours earlier</strong>, on the day and early-morning hour you choose.</li>
+                <li>If a file's current name differs from the name saved when marked (e.g., file IDs changed after an OS update or device transfer), it is skipped.</li>
+                <li>A result notification is shown after each cleanup.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>4. Trash and permanent deletion</h2>
+            <ul>
+                <li>Trashed recordings can be restored for <strong>30 days</strong> from Settings &gt; Cleaned calls.</li>
+                <li>After 30 days, <strong>Android permanently deletes</strong> them. No one, including the App, can recover permanently deleted files.</li>
+                <li>The App notifies you <strong>3 days before</strong> permanent deletion (notifications may be delayed or missing if turned off or due to device conditions).</li>
+                <li>If you <strong>uninstall the App</strong>, you can no longer restore trashed recordings from it. Restore what you need first.</li>
+            </ul>
+        </div>
+
+        <div class="section">
+            <h2>5. Keep important calls safe</h2>
+            <p>Mark calls you must keep as ★Important, or keep them with the backup feature or separate storage. Files on a phone can be lost through damage, reset, loss, or manufacturer changes.</p>
+        </div>
+
+        <div class="section">
+            <h2>6. Limitation of liability</h2>
+            <p>The App is provided free of charge. To the extent permitted by law, the developer is not liable for losses resulting from:</p>
+            <ul>
+                <li>Cleanup or deletion you marked, selected, or confirmed, or auto cleanup you turned on</li>
+                <li>Permanent deletion by Android after the 30-day trash period</li>
+                <li>Uninstalling the App, device damage/reset/loss, or OS/manufacturer behavior</li>
+            </ul>
+            <p>This does not apply to damage caused by the developer's <strong>intent or gross negligence</strong>.</p>
+        </div>
+
+        <div class="section">
+            <h2>7. Changes</h2>
+            <p>Changes to these terms will be posted on this page and noted in app updates.</p>
+        </div>
+
+        <div class="section">
+            <h2>8. Contact</h2>
+            <p><a href="mailto:blackcore@gmail.com">blackcore@gmail.com</a></p>
+        </div>
+    </div>
+</div>
+
+<script>
+    function showLang(lang) {
+        document.querySelector('.ko').style.display = lang === 'ko' ? 'block' : 'none';
+        document.querySelector('.en').style.display = lang === 'en' ? 'block' : 'none';
+        document.getElementById('btn-ko').classList.toggle('active', lang === 'ko');
+        document.getElementById('btn-en').classList.toggle('active', lang === 'en');
+    }
+</script>
+</body>
+</html>

@@ -67,6 +67,11 @@
             android:name=".AutoCleanReceiver"
             android:exported="false" />
 
+        <!-- 완전 삭제 3일 전 안내(매일 저녁 확인) -->
+        <receiver
+            android:name=".TrashNoticeReceiver"
+            android:exported="false" />
+
         <!-- 재부팅·업데이트 후 자동 정리 예약 복구 -->
         <receiver
             android:name=".AutoCleanBootReceiver"
