@@ -52,6 +52,10 @@ interface RatingDao {
     @Query("SELECT COUNT(*) FROM ratings")
     suspend fun count(): Int
 
+    /** 파일 이름을 바꿨을 때 표시 기록의 이름도 함께 바꾼다(이름 대조로 표시가 사라지지 않게). */
+    @Query("UPDATE ratings SET displayName = :name WHERE mediastoreId = :id")
+    suspend fun rename(id: Long, name: String)
+
     /** 단계4: 사라진 파일 정리용 */
     @Query("DELETE FROM ratings WHERE mediastoreId IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)

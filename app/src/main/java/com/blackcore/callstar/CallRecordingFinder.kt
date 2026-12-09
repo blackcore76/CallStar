@@ -49,6 +49,8 @@ object CallRecordingFinder {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
 
+    fun collection(): Uri = AUDIO_COLLECTION
+
     /**
      * 통화녹음 폴더에서 가장 최근 파일을 반환. 없으면 null.
      * 최신 판정은 DATE_MODIFIED(초) 우선, 동률이면 _ID(큰 값 = 최신).

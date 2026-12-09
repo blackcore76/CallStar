@@ -3,6 +3,7 @@ package com.blackcore.callstar.data
 import android.content.Context
 import android.util.Log
 import com.blackcore.callstar.CallRecording
+import com.blackcore.callstar.FileRename
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,11 +34,13 @@ object RatingStore {
         }
         return withContext(Dispatchers.IO) {
             try {
+                // 알림이 떠 있는 사이 파일 이름을 바꿨을 수 있으니 지금 이름으로 저장한다.
+                val name = FileRename.currentName(app, recording.id) ?: recording.displayName
                 AppDatabase.get(app).ratingDao().upsert(
                     RatingEntity(
                         mediastoreId = recording.id,
                         rating = rating,
-                        displayName = recording.displayName,
+                        displayName = name,
                         ratedAt = System.currentTimeMillis(),
                     )
                 )
@@ -45,7 +48,7 @@ object RatingStore {
 
                 // 중요(★)면 플러스 백업 시도 (내부에서 플러스/폴더 자격 검사)
                 if (rating == Rating.KEEP) {
-                    val r = BackupManager.backup(app, recording)
+                    val r = BackupManager.backup(app, recording.copy(displayName = name))
                     Log.d(TAG, r.msg)
                 }
                 true

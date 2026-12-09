@@ -78,6 +78,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
@@ -343,6 +347,39 @@ private fun CallStarApp(
 
     // 🗑 삭제 = 휴지통(30일 보관). 미디어 관리 권한이 있으면 시스템이 묻지 않으므로 우리가 먼저 묻는다.
     var confirmTrash by remember { mutableStateOf<List<Long>?>(null) }
+
+    // ✏ 이름 바꾸기: 입력창 대상 → 시스템 수정 허용 → 실제 변경
+    var renameRow by remember { mutableStateOf<CallRow?>(null) }
+    var pendingRename by remember { mutableStateOf<Pair<CallRecording, String>?>(null) }
+    val writeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val p = pendingRename
+        pendingRename = null
+        if (p == null) return@rememberLauncherForActivityResult
+        if (result.resultCode != android.app.Activity.RESULT_OK) {
+            status = "취소했어요 (이름은 그대로예요)"
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            status = when (val r = FileRename.apply(ctx, p.first, p.second)) {
+                is FileRename.Result.Ok -> "이름을 바꿨어요 · ${p.second}"
+                is FileRename.Result.Fail -> r.msg
+            }
+            refresh()
+        }
+    }
+
+    fun requestRename(rec: CallRecording, newName: String) {
+        player.stop()
+        scope.launch {
+            val dup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { FileRename.exists(ctx, rec, newName) }
+            if (dup) { status = "같은 이름의 통화가 이미 있어요"; return@launch }
+            pendingRename = rec to newName
+            val pi = MediaStore.createWriteRequest(ctx.contentResolver, listOf(rec.uri))
+            writeLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+        }
+    }
 
     fun doTrash(ids: List<Long>) {
         if (ids.isEmpty()) return
@@ -674,6 +711,10 @@ private fun CallStarApp(
                 scope.launch { CallListRepository.forgetRatings(ctx, listOf(row.recording.id)); refresh() }
                 actionRow = null
             },
+            onRename = {
+                actionRow = null
+                renameRow = row
+            },
             onDelete = {
                 val id = row.recording.id
                 actionRow = null
@@ -682,6 +723,73 @@ private fun CallStarApp(
             onDismiss = { actionRow = null },
         )
     }
+
+    renameRow?.let { row ->
+        RenameDialog(
+            displayName = row.recording.displayName,
+            onDismiss = { renameRow = null },
+            onConfirm = { newName ->
+                renameRow = null
+                if (newName != row.recording.displayName) requestRename(row.recording, newName)
+            },
+        )
+    }
+}
+
+/** 파일 이름 바꾸기 입력창. 날짜·시각 앞부분이 선택된 채로 열려서, 바로 입력하면 앞부분만 바뀐다. */
+@Composable
+private fun RenameDialog(
+    displayName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val (base, ext) = remember(displayName) { FileRename.split(displayName) }
+    var value by remember(displayName) {
+        val r = FileRename.labelRange(base)
+        mutableStateOf(TextFieldValue(base, TextRange(r.first, r.last + 1)))
+    }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val problem = FileRename.problem(value.text)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("이름 바꾸기", style = typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "어떤 통화였는지 적어 두면 나중에 파일 이름만 봐도 알 수 있어요.",
+                    style = typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    singleLine = true,
+                    suffix = { Text(ext) },
+                    isError = problem != null && value.text.isNotEmpty(),
+                    supportingText = {
+                        Text(
+                            if (problem != null && value.text.isNotEmpty()) problem
+                            else "뒤의 숫자(_YYMMDD_HHMMSS)는 통화 날짜·시각이에요. 남겨 두면 파일만 봐도 언제 통화인지 알 수 있어요.",
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+                Text(
+                    "파일 이름이 실제로 바뀌어요. 전화 앱의 통화 기록에서는 이 녹음이 안 보일 수 있어요(파일과 앱 목록에는 그대로 있어요).",
+                    style = typography.bodySmall,
+                    color = Color(0xFF9E9E9E),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = problem == null,
+                onClick = { onConfirm(value.text.trim() + ext) },
+            ) { Text("바꾸기") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
 }
 
 /** 화면 하단 고정 일괄 액션 바 (체크 선택 시) */
@@ -720,6 +828,7 @@ private fun ItemActionDialog(
     onKeep: () -> Unit,
     onLater: () -> Unit,
     onClearRating: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -766,6 +875,10 @@ private fun ItemActionDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("평가 해제") }
                 }
+                OutlinedButton(
+                    onClick = onRename,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("✏ 이름 바꾸기") }
                 OutlinedButton(
                     onClick = onDelete,
                     modifier = Modifier.fillMaxWidth(),

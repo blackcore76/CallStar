@@ -51,4 +51,18 @@ object BackupManager {
             Result.Failed(e.message ?: "예외")
         }
     }
+
+    /** 원본 이름을 바꾸면 백업본 이름도 같이 바꿔 백업함의 원본 연결을 유지한다. 백업본이 없으면 아무것도 안 함. */
+    fun renameBackup(context: Context, oldName: String, newName: String) {
+        val app = context.applicationContext
+        val treeStr = AppPrefs.backupTreeUri(app) ?: return
+        try {
+            val tree = DocumentFile.fromTreeUri(app, Uri.parse(treeStr)) ?: return
+            val doc = tree.findFile(oldName) ?: return
+            if (tree.findFile(newName) != null) return
+            doc.renameTo(newName)
+        } catch (e: Exception) {
+            Log.e(TAG, "백업본 이름 변경 실패", e)
+        }
+    }
 }
