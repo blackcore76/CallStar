@@ -31,8 +31,13 @@ object BackupManager {
         return try {
             val tree = DocumentFile.fromTreeUri(app, Uri.parse(treeStr))
                 ?: return Result.Failed("폴더 열기 실패")
-            val name = recording.displayName
+            val memo = kotlinx.coroutines.runBlocking { MemoStore.get(app, recording) }
+            val name = MemoStore.backupName(recording.displayName, memo)
             tree.findFile(name)?.let { return Result.AlreadyExists }
+            // 메모 달기 전에 원본 이름으로 백업해 둔 게 있으면 메모 이름으로 바꾸고 끝
+            if (name != recording.displayName) {
+                tree.findFile(recording.displayName)?.let { it.renameTo(name); return Result.AlreadyExists }
+            }
 
             val dest = tree.createFile("audio/mp4", name)
                 ?: return Result.Failed("대상 파일 생성 실패")

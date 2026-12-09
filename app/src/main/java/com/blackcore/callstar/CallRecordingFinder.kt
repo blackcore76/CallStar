@@ -51,6 +51,14 @@ object CallRecordingFinder {
 
     fun collection(): Uri = AUDIO_COLLECTION
 
+    /** 지금 MediaStore 상의 이름(없으면 null). */
+    fun currentName(context: Context, id: Long): String? = try {
+        context.contentResolver.query(
+            ContentUris.withAppendedId(AUDIO_COLLECTION, id),
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null,
+        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (e: Exception) { null }
+
     /**
      * 통화녹음 폴더에서 가장 최근 파일을 반환. 없으면 null.
      * 최신 판정은 DATE_MODIFIED(초) 우선, 동률이면 _ID(큰 값 = 최신).

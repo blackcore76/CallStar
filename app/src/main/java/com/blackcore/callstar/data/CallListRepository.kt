@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 data class CallRow(
     val recording: CallRecording,
     val rating: Int?,   // null = 미평가
+    val memo: String? = null,   // 통화서랍 안에만 저장한 제목
 )
 
 object CallListRepository {
@@ -32,7 +33,20 @@ object CallListRepository {
         val ratings = all.filter { it.mediastoreId !in stale.toHashSet() }
             .associate { it.mediastoreId to it.rating }
 
-        recs.map { CallRow(it, ratings[it.id]) }
+        // 메모: 이름이 다르면(다른 파일) 지우고, 목록·휴지통 어디에도 없으면(완전 삭제) 지운다.
+        // 휴지통에 있는 동안은 남겨 둬서 되살리면 메모도 돌아온다.
+        val memoDao = AppDatabase.get(context).memoDao()
+        val memos = memoDao.getAllOnce()
+        val trashed = com.blackcore.callstar.TrashNotice.trashed(context).associate { it.id to it.name }
+        val staleMemo = memos.filter { m ->
+            val cur = nameById[m.mediastoreId] ?: trashed[m.mediastoreId]
+            cur == null || cur != m.displayName
+        }.map { it.mediastoreId }
+        if (staleMemo.isNotEmpty()) memoDao.deleteByIds(staleMemo)
+        val memoById = memos.filter { it.mediastoreId !in staleMemo.toHashSet() }
+            .associate { it.mediastoreId to it.memo }
+
+        recs.map { CallRow(it, ratings[it.id], memoById[it.id]) }
     }
 
     /**

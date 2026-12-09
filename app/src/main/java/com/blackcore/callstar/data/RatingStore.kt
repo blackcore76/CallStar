@@ -3,7 +3,7 @@ package com.blackcore.callstar.data
 import android.content.Context
 import android.util.Log
 import com.blackcore.callstar.CallRecording
-import com.blackcore.callstar.FileRename
+import com.blackcore.callstar.CallRecordingFinder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,8 +34,8 @@ object RatingStore {
         }
         return withContext(Dispatchers.IO) {
             try {
-                // 알림이 떠 있는 사이 파일 이름을 바꿨을 수 있으니 지금 이름으로 저장한다.
-                val name = FileRename.currentName(app, recording.id) ?: recording.displayName
+                // 알림 대기 중 다른 앱에서 이름이 바뀌었을 수 있으니 지금 이름으로 저장한다.
+                val name = CallRecordingFinder.currentName(app, recording.id) ?: recording.displayName
                 AppDatabase.get(app).ratingDao().upsert(
                     RatingEntity(
                         mediastoreId = recording.id,

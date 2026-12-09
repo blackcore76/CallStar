@@ -188,16 +188,6 @@ object NotificationHelper {
         }
     }
 
-    /** 대기 중인 통화의 파일 이름이 바뀌면 알림에 보이는 이름도 바꾼다(조용히). */
-    fun rename(context: Context, id: Long, newName: String) {
-        val q = loadQueue(context)
-        val i = q.indexOfFirst { it.id == id }
-        if (i < 0) return
-        q[i] = Pending(id, newName)
-        saveQueue(context, q)
-        render(context, alert = false)
-    }
-
     /** 대기열 전체 비우고 알림 제거(설정에서 알림 방식 끌 때 등). */
     fun clearAll(context: Context) {
         saveQueue(context, emptyList())

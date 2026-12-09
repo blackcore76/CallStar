@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** 별점 값 정의: 중요(보관/백업) 3점, 정리후보 1점. (0점은 삭제 버튼으로 대체하여 폐지) */
@@ -52,21 +54,57 @@ interface RatingDao {
     @Query("SELECT COUNT(*) FROM ratings")
     suspend fun count(): Int
 
-    /** 파일 이름을 바꿨을 때 표시 기록의 이름도 함께 바꾼다(이름 대조로 표시가 사라지지 않게). */
-    @Query("UPDATE ratings SET displayName = :name WHERE mediastoreId = :id")
-    suspend fun rename(id: Long, name: String)
-
     /** 단계4: 사라진 파일 정리용 */
     @Query("DELETE FROM ratings WHERE mediastoreId IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 }
 
-@Database(entities = [RatingEntity::class], version = 1, exportSchema = false)
+/**
+ * 통화 메모(제목). 원본 파일 이름은 건드리지 않고 앱 안에만 저장한다.
+ * (파일 이름을 바꾸면 삼성 전화 앱 통화 기록의 녹음 연결이 영구히 끊겨서 이 방식으로 감)
+ * displayName 은 같은 파일인지 대조용(번호 재사용 대비).
+ */
+@Entity(tableName = "memos")
+data class MemoEntity(
+    @PrimaryKey val mediastoreId: Long,
+    val displayName: String,
+    val memo: String,
+    val updatedAt: Long,
+)
+
+@Dao
+interface MemoDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(m: MemoEntity)
+
+    @Query("SELECT * FROM memos")
+    suspend fun getAllOnce(): List<MemoEntity>
+
+    @Query("SELECT * FROM memos WHERE mediastoreId = :id")
+    suspend fun get(id: Long): MemoEntity?
+
+    @Query("DELETE FROM memos WHERE mediastoreId IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+}
+
+@Database(entities = [RatingEntity::class, MemoEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun ratingDao(): RatingDao
+    abstract fun memoDao(): MemoDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
+
+        /** 1 → 2: 메모 표 추가(기존 ★/△ 기록은 그대로). */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `memos` (`mediastoreId` INTEGER NOT NULL, " +
+                        "`displayName` TEXT NOT NULL, `memo` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`mediastoreId`))"
+                )
+            }
+        }
 
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
@@ -74,7 +112,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "callstar.db",
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }

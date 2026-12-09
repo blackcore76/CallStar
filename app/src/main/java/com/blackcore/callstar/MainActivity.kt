@@ -78,6 +78,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
@@ -88,6 +89,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.blackcore.callstar.data.AppPrefs
+import com.blackcore.callstar.data.MemoStore
 import com.blackcore.callstar.data.CallListRepository
 import com.blackcore.callstar.data.CallRow
 import com.blackcore.callstar.data.Rating
@@ -348,38 +350,8 @@ private fun CallStarApp(
     // 🗑 삭제 = 휴지통(30일 보관). 미디어 관리 권한이 있으면 시스템이 묻지 않으므로 우리가 먼저 묻는다.
     var confirmTrash by remember { mutableStateOf<List<Long>?>(null) }
 
-    // ✏ 이름 바꾸기: 입력창 대상 → 시스템 수정 허용 → 실제 변경
-    var renameRow by remember { mutableStateOf<CallRow?>(null) }
-    var pendingRename by remember { mutableStateOf<Pair<CallRecording, String>?>(null) }
-    val writeLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val p = pendingRename
-        pendingRename = null
-        if (p == null) return@rememberLauncherForActivityResult
-        if (result.resultCode != android.app.Activity.RESULT_OK) {
-            status = "취소했어요 (이름은 그대로예요)"
-            return@rememberLauncherForActivityResult
-        }
-        scope.launch {
-            status = when (val r = FileRename.apply(ctx, p.first, p.second)) {
-                is FileRename.Result.Ok -> "이름을 바꿨어요 · ${p.second}"
-                is FileRename.Result.Fail -> r.msg
-            }
-            refresh()
-        }
-    }
-
-    fun requestRename(rec: CallRecording, newName: String) {
-        player.stop()
-        scope.launch {
-            val dup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { FileRename.exists(ctx, rec, newName) }
-            if (dup) { status = "같은 이름의 통화가 이미 있어요"; return@launch }
-            pendingRename = rec to newName
-            val pi = MediaStore.createWriteRequest(ctx.contentResolver, listOf(rec.uri))
-            writeLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-        }
-    }
+    // ✏ 메모: 원본 파일 이름은 그대로 두고 통화서랍 안에만 제목을 단다
+    var memoRow by remember { mutableStateOf<CallRow?>(null) }
 
     fun doTrash(ids: List<Long>) {
         if (ids.isEmpty()) return
@@ -711,9 +683,9 @@ private fun CallStarApp(
                 scope.launch { CallListRepository.forgetRatings(ctx, listOf(row.recording.id)); refresh() }
                 actionRow = null
             },
-            onRename = {
+            onMemo = {
                 actionRow = null
-                renameRow = row
+                memoRow = row
             },
             onDelete = {
                 val id = row.recording.id
@@ -724,73 +696,81 @@ private fun CallStarApp(
         )
     }
 
-    renameRow?.let { row ->
-        RenameDialog(
-            displayName = row.recording.displayName,
-            onDismiss = { renameRow = null },
-            onConfirm = { newName ->
-                renameRow = null
-                if (newName != row.recording.displayName) requestRename(row.recording, newName)
+    memoRow?.let { row ->
+        MemoDialog(
+            row = row,
+            onDismiss = { memoRow = null },
+            onSave = { text ->
+                memoRow = null
+                scope.launch {
+                    MemoStore.set(ctx, row.recording, text)
+                    status = if (text.isBlank()) "메모를 지웠어요" else "메모를 저장했어요"
+                    refresh()
+                }
             },
         )
     }
 }
 
-/** 파일 이름 바꾸기 입력창. 날짜·시각 앞부분이 선택된 채로 열려서, 바로 입력하면 앞부분만 바뀐다. */
+/**
+ * 통화 메모 입력창. 원본 파일 이름은 바꾸지 않는다
+ * (바꾸면 삼성 전화 앱 통화 기록의 녹음 연결이 영구히 끊김 — 플립4 실기 확인).
+ */
 @Composable
-private fun RenameDialog(
-    displayName: String,
+private fun MemoDialog(
+    row: CallRow,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onSave: (String) -> Unit,
 ) {
-    val (base, ext) = remember(displayName) { FileRename.split(displayName) }
-    var value by remember(displayName) {
-        val r = FileRename.labelRange(base)
-        mutableStateOf(TextFieldValue(base, TextRange(r.first, r.last + 1)))
+    var value by remember(row.recording.id) {
+        val t = row.memo ?: ""
+        mutableStateOf(TextFieldValue(t, TextRange(t.length)))
     }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val problem = FileRename.problem(value.text)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("이름 바꾸기", style = typography.titleMedium) },
+        title = { Text(if (row.memo == null) "메모 달기" else "메모 고치기", style = typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "어떤 통화였는지 적어 두면 나중에 파일 이름만 봐도 알 수 있어요.",
+                    shortCallName(row.recording.displayName),
                     style = typography.bodySmall,
+                    color = Color(0xFF9E9E9E),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 OutlinedTextField(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = { if (it.text.length <= MemoStore.MAX_LEN) value = it },
                     singleLine = true,
-                    suffix = { Text(ext) },
-                    isError = problem != null && value.text.isNotEmpty(),
-                    supportingText = {
-                        Text(
-                            if (problem != null && value.text.isNotEmpty()) problem
-                            else "뒤의 숫자(_YYMMDD_HHMMSS)는 통화 날짜·시각이에요. 남겨 두면 파일만 봐도 언제 통화인지 알 수 있어요.",
-                        )
-                    },
+                    placeholder = { Text("예: 인테리어 가견적 통화") },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
                 Text(
-                    "파일 이름이 실제로 바뀌어요. 전화 앱의 통화 기록에서는 이 녹음이 안 보일 수 있어요(파일과 앱 목록에는 그대로 있어요).",
+                    "목록에 제목처럼 보여요. 원본 파일 이름은 그대로라 전화 앱 기록에서도 계속 들을 수 있어요. " +
+                        "★중요 백업본은 이 메모로 이름이 붙어요.",
                     style = typography.bodySmall,
                     color = Color(0xFF9E9E9E),
                 )
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = problem == null,
-                onClick = { onConfirm(value.text.trim() + ext) },
-            ) { Text("바꾸기") }
+            TextButton(onClick = { onSave(value.text) }) { Text("저장") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+        dismissButton = {
+            Row {
+                if (row.memo != null) {
+                    TextButton(onClick = { onSave("") }) { Text("메모 지우기", color = DeleteRed) }
+                }
+                TextButton(onClick = onDismiss) { Text("취소") }
+            }
+        },
     )
 }
+
+private fun shortCallName(name: String) = name.removePrefix("통화 녹음 ").removePrefix("통화 ")
 
 /** 화면 하단 고정 일괄 액션 바 (체크 선택 시) */
 @Composable
@@ -828,7 +808,7 @@ private fun ItemActionDialog(
     onKeep: () -> Unit,
     onLater: () -> Unit,
     onClearRating: () -> Unit,
-    onRename: () -> Unit,
+    onMemo: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -852,12 +832,16 @@ private fun ItemActionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                row.recording.displayName
-                    .removePrefix("통화 녹음 ")
-                    .removePrefix("통화 "),
-                style = typography.titleSmall,
-            )
+            Column {
+                Text(row.memo ?: shortCallName(row.recording.displayName), style = typography.titleSmall)
+                if (row.memo != null) {
+                    Text(
+                        shortCallName(row.recording.displayName),
+                        style = typography.bodySmall,
+                        color = Color(0xFF9E9E9E),
+                    )
+                }
+            }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -876,9 +860,9 @@ private fun ItemActionDialog(
                     ) { Text("평가 해제") }
                 }
                 OutlinedButton(
-                    onClick = onRename,
+                    onClick = onMemo,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("✏ 이름 바꾸기") }
+                ) { Text(if (row.memo == null) "✏ 메모 달기" else "✏ 메모 고치기") }
                 OutlinedButton(
                     onClick = onDelete,
                     modifier = Modifier.fillMaxWidth(),
@@ -958,26 +942,48 @@ private fun CallRowItem(
             Checkbox(checked = checked, onCheckedChange = { onToggleSelect() })  // 체크 → 일괄 처리 선택
             Spacer(Modifier.width(2.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    // 기기별 접두어 정리: "통화 녹음 X" / "통화 X" → "X"
-                    row.recording.displayName
-                        .removePrefix("통화 녹음 ")
-                        .removePrefix("통화 "),
-                    style = typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // 1줄: 연월일 / 2줄: 시각 · 길이
-                Text(
-                    formatYMD(row.recording.dateModifiedSec),
-                    style = typography.bodySmall,
-                    color = Color(0xFF9E9E9E),
-                )
-                Text(
-                    "${formatHM(row.recording.dateModifiedSec)} · ${formatDurKo(row.recording.durationMs)}",
-                    style = typography.bodySmall,
-                    color = Color(0xFF9E9E9E),
-                )
+                if (row.memo != null) {
+                    // 메모가 있으면 제목처럼 크게, 원본 이름은 작게
+                    Text(
+                        row.memo,
+                        style = typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        shortCallName(row.recording.displayName),
+                        style = typography.bodySmall,
+                        color = Color(0xFF9E9E9E),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${formatYMD(row.recording.dateModifiedSec)} ${formatHM(row.recording.dateModifiedSec)} · " +
+                            formatDurKo(row.recording.durationMs),
+                        style = typography.bodySmall,
+                        color = Color(0xFF9E9E9E),
+                    )
+                } else {
+                    Text(
+                        // 기기별 접두어 정리: "통화 녹음 X" / "통화 X" → "X"
+                        shortCallName(row.recording.displayName),
+                        style = typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // 1줄: 연월일 / 2줄: 시각 · 길이
+                    Text(
+                        formatYMD(row.recording.dateModifiedSec),
+                        style = typography.bodySmall,
+                        color = Color(0xFF9E9E9E),
+                    )
+                    Text(
+                        "${formatHM(row.recording.dateModifiedSec)} · ${formatDurKo(row.recording.durationMs)}",
+                        style = typography.bodySmall,
+                        color = Color(0xFF9E9E9E),
+                    )
+                }
             }
             Spacer(Modifier.width(6.dp))
             RatingBadge(row.rating)
@@ -1327,6 +1333,7 @@ private fun BackupBrowser(modifier: Modifier = Modifier, onBack: () -> Unit) {
         scope.launch {
             val original = withContext(Dispatchers.IO) {
                 CallRecordingFinder.findByDisplayName(ctx, f.name)
+                    ?: MemoStore.originalNameForBackup(ctx, f.name)?.let { CallRecordingFinder.findByDisplayName(ctx, it) }
             }
             if (original != null) {
                 confirmFull = f to original
