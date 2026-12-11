@@ -92,11 +92,27 @@ object ImportantReminder {
         am.cancel(pi)
         val next = load(context).minOfOrNull { it.due } ?: return
         val at = maxOf(next, System.currentTimeMillis() + 1000)
-        // 정확 알람 권한이 있으면 정시에, 없으면 5분 창 안에서(권한 요청 없이). 기본 방식은 20분 넘게 밀릴 수 있어서.
-        if (android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        else
-            am.setWindow(AlarmManager.RTC_WAKEUP, at, 5 * 60_000L, pi)
+        // '알람 및 리마인더' 허용 → 정한 시각에(잠든 폰도 깨움).
+        // 미허용 → 잠든 상태에서도 울리는 방식(몇 분 늦을 수 있음). setWindow 는 도즈 중 안 울리고 삼성에서 사라지는 경우가 있었음.
+        if (canExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    }
+
+    /** 정확 알람 가능 여부(안드 12 미만은 항상 가능) */
+    fun canExact(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 31) return true
+        return context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+    }
+
+    /** '알람 및 리마인더' 허용 화면 */
+    fun exactSettingsIntent(context: Context): Intent =
+        Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+            .setData(android.net.Uri.parse("package:" + context.packageName))
+
+    /** 앱을 열었을 때: 시간이 지났는데 아직 안 울린 게 있으면 바로 알림(놓침 방지) + 다시 예약 */
+    fun catchUp(context: Context) {
+        val app = context.applicationContext
+        if (load(app).any { it.due <= System.currentTimeMillis() }) fire(app) else reschedule(app)
     }
 
     /** 때가 된 것들을 알리고 다음 예약. */
@@ -130,13 +146,14 @@ object ImportantReminder {
         val open = PendingIntent.getActivity(
             c, (7400 + id % 1000).toInt(),
             Intent(c, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_REMIND_ID, id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val n = NotificationCompat.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_rating)
-            .setContentTitle("⏰ 다시 확인할 통화 · $who")
-            .setContentText((if (at != null) "$at 통화 · " else "") + "처리하셨나요? 탭해서 다시 들어 보세요")
+            .setContentTitle("⏰ 다시 알림 · $who")
+            .setContentText("처리하셨나요?" + (if (at != null) " ($at 통화)" else ""))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

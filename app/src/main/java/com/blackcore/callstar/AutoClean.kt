@@ -270,7 +270,8 @@ class AutoCleanReceiver : BroadcastReceiver() {
 class AutoCleanBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> {
                 AutoClean.reschedule(context.applicationContext)
                 TrashNotice.rescheduleAsync(context)
                 ImportantReminder.reschedule(context.applicationContext)

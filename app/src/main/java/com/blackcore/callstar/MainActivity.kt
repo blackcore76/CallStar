@@ -116,6 +116,8 @@ class MainActivity : ComponentActivity() {
     private val fromNotiSignal = mutableStateOf(0L)
     // 자동 정리 결과 알림에서 진입 → "정리된 통화" 화면 열기
     private val openTrashSignal = mutableStateOf(0L)
+    // 다시 알림에서 진입 → (통화 id, 시각)
+    private val remindSignal = mutableStateOf(0L to 0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -135,6 +137,7 @@ class MainActivity : ComponentActivity() {
                             },
                             fromNotiSignal = fromNotiSignal.value,
                             openTrashSignal = openTrashSignal.value,
+                            remindSignal = remindSignal.value,
                         )
                     }
                 }
@@ -153,6 +156,8 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_FROM_NOTI, false) == true) {
             fromNotiSignal.value = System.currentTimeMillis()
         }
+        val rid = intent?.getLongExtra(EXTRA_REMIND_ID, -1L) ?: -1L
+        if (rid > 0) remindSignal.value = rid to System.currentTimeMillis()
         if (intent?.getBooleanExtra(EXTRA_OPEN_TRASH, false) == true) {
             openTrashSignal.value = System.currentTimeMillis()
         }
@@ -161,6 +166,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_FROM_NOTI = "from_noti"
         const val EXTRA_OPEN_TRASH = "open_trash"
+        const val EXTRA_REMIND_ID = "remind_id"
     }
 }
 
@@ -245,6 +251,7 @@ private fun CallStarApp(
     onThemeChange: (ThemeMode) -> Unit,
     fromNotiSignal: Long = 0L,
     openTrashSignal: Long = 0L,
+    remindSignal: Pair<Long, Long> = 0L to 0L,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -422,7 +429,7 @@ private fun CallStarApp(
     // 자동 정리 결과 알림 탭 → "정리된 통화" 화면
     LaunchedEffect(openTrashSignal) { if (openTrashSignal > 0L) { showSettings = false; showTrash = true } }
     // 앱을 열 때마다 자동 정리 예약을 다시 맞춘다(업데이트·설정 변경 대비)
-    LaunchedEffect(Unit) { AutoClean.reschedule(ctx); TrashNotice.rescheduleAsync(ctx, checkNow = true); ImportantReminder.reschedule(ctx) }
+    LaunchedEffect(Unit) { AutoClean.reschedule(ctx); TrashNotice.rescheduleAsync(ctx, checkNow = true); scope.launch(kotlinx.coroutines.Dispatchers.IO) { ImportantReminder.catchUp(ctx) } }
 
     if (showTrash) {
         TrashBrowser(modifier = modifier, onBack = { showTrash = false; refresh() })
@@ -444,6 +451,26 @@ private fun CallStarApp(
         when (it.rating) { Rating.KEEP -> 0; null -> 1; else -> 2 }
     } else filtered
     val listState = rememberLazyListState()
+    // 정렬/필터를 바꾸면 맨 위로(중간 보다 누르면 바뀐 게 안 보여서)
+    var firstSort by remember { mutableStateOf(true) }
+    LaunchedEffect(keepFirst, laterOnly) {
+        if (firstSort) firstSort = false else listState.scrollToItem(0)
+    }
+    // 다시 알림 타고 들어오면: 필터 풀고 그 통화로 이동 + 배지에 노란 테두리
+    var remindFocus by remember { mutableStateOf<Long?>(null) }
+    var remindConsumed by remember { mutableStateOf(0L) }
+    LaunchedEffect(remindSignal, rows) {
+        val (rid, at) = remindSignal
+        if (rid > 0 && at > remindConsumed && rows.isNotEmpty()) {
+            remindConsumed = at
+            showSettings = false
+            laterOnly = false
+            remindFocus = rid
+            kotlinx.coroutines.delay(50)
+            val idx = visible.indexOfFirst { it.recording.id == rid }
+            if (idx >= 0) listState.animateScrollToItem(idx)
+        }
+    }
 
     // 알림에서 눌러 진입할 때(설정 켜짐 시) "오늘 미분류" 통화로 스크롤 + 2번 반짝(총 2초).
     // 반짝임 후에는 정적 테두리가 그대로 유지된다(오늘 미분류 조건은 목록 렌더에서 판단).
@@ -641,8 +668,12 @@ private fun CallStarApp(
                             selected = if (isChecked) selected - row.recording.id
                             else selected + row.recording.id
                         },
-                        onOpen = { actionRow = row },
+                        onOpen = {
+                            if (remindFocus == row.recording.id) remindFocus = null   // 열어 보면 노란 테두리 해제
+                            actionRow = row
+                        },
                         remindAt = reminders[row.recording.id],
+                        remindFocus = remindFocus == row.recording.id,
                     )
                 }
                 item { Spacer(Modifier.height(8.dp)) }
@@ -873,6 +904,20 @@ private fun RemindPicker(remindAt: Long?, onRemind: (Int) -> Unit) {
             }
         }
         val total = h * 60 + m
+        val ctx = LocalContext.current
+        var exactOk by remember { mutableStateOf(ImportantReminder.canExact(ctx)) }
+        // 설정 화면 다녀오면 다시 확인
+        val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        DisposableEffect(life) {
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    val now = ImportantReminder.canExact(ctx)
+                    if (now != exactOk) { exactOk = now; ImportantReminder.reschedule(ctx) }
+                }
+            }
+            life.lifecycle.addObserver(obs)
+            onDispose { life.lifecycle.removeObserver(obs) }
+        }
         if (remindAt != null && total > 0) {
             val at = java.util.Calendar.getInstance().apply { timeInMillis = remindAt }
             val nextDay = at.get(java.util.Calendar.DAY_OF_YEAR) !=
@@ -893,6 +938,20 @@ private fun RemindPicker(remindAt: Long?, onRemind: (Int) -> Unit) {
                 style = typography.bodySmall,
                 color = Color(0xFF9E9E9E),
             )
+        }
+        if (!exactOk) {
+            // 허용 안 하면 몇 분 늦을 수 있음 → 정각에 받으려면 허용
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "정각에 받으려면 '알람 및 리마인더' 허용",
+                    style = typography.bodySmall,
+                    color = Color(0xFFE08A00),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = {
+                    try { ctx.startActivity(ImportantReminder.exactSettingsIntent(ctx)) } catch (_: Exception) {}
+                }) { Text("허용") }
+            }
         }
     }
 }
@@ -936,6 +995,12 @@ private fun ItemActionDialog(
                 Text(
                     (if (row.memo != null) "$who · " else "") +
                         "${formatRowWhen(row.recording.dateModifiedSec)} · ${formatDurKo(row.recording.durationMs)}",
+                    style = typography.bodySmall,
+                    color = Color(0xFF9E9E9E),
+                )
+                // 원래 파일 이름(삼성 녹음 앱·전화 기록에는 이 이름으로 보임)
+                Text(
+                    "파일: " + row.recording.displayName,
                     style = typography.bodySmall,
                     color = Color(0xFF9E9E9E),
                 )
@@ -1024,6 +1089,7 @@ private fun CallRowItem(
     onToggleSelect: () -> Unit,
     onOpen: () -> Unit,
     remindAt: Long? = null,
+    remindFocus: Boolean = false,   // 다시 알림으로 들어온 통화 → 배지 노란 테두리
 ) {
     val accent = MaterialTheme.colorScheme.primary
     // 오늘 미분류면 테두리 표시. 알림 진입 직후엔 깜빡이고, 이후엔 그날 내내 정적 유지.
@@ -1075,7 +1141,7 @@ private fun CallRowItem(
             }
             Spacer(Modifier.width(6.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                RatingBadge(row.rating)
+                RatingBadge(row.rating, focus = remindFocus)
                 if (remindAt != null) {
                     Text(
                         "⏰ " + java.text.SimpleDateFormat("H:mm", java.util.Locale.KOREA).format(java.util.Date(remindAt)),
@@ -1090,7 +1156,7 @@ private fun CallRowItem(
 }
 
 @Composable
-private fun RatingBadge(rating: Int?) {
+private fun RatingBadge(rating: Int?, focus: Boolean = false) {
     val (text, color) = when (rating) {
         null -> "—" to Color(0xFFBDBDBD)
         Rating.KEEP -> "★ 중요" to StarGold
@@ -1106,6 +1172,7 @@ private fun RatingBadge(rating: Int?) {
         Surface(
             color = color.copy(alpha = 0.15f),
             shape = RoundedCornerShape(8.dp),
+            border = if (focus) BorderStroke(2.dp, StarGold) else null,
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(text, style = typography.bodySmall, color = color)
