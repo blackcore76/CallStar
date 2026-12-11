@@ -13,8 +13,6 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.blackcore.callstar.data.AppDatabase
-import com.blackcore.callstar.data.AppPrefs
-import com.blackcore.callstar.data.Rating
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,13 +21,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * ★중요 다시 알림(후속 조치 리마인더). 기본 꺼짐.
- *
- * ★중요로 표시한 '최근' 통화(통화 후 12시간 이내)에 대해, 설정한 시간 뒤
- * "아까 중요 통화 · 처리하셨나요?" 알림을 한 번 보낸다.
- * - 오래된 통화를 몰아서 ★로 바꿀 때 알림이 쏟아지지 않게 최근 통화만.
- * - 자동 중요 표시(등록 번호/이름)는 사용자가 직접 고른 게 아니라서 제외.
- * - 그 사이 ★를 해제하거나 지우면 보내지 않는다.
+ * 통화별 다시 알림(리마인더). 목록에서 통화를 눌러 "N시간 M분 뒤"를 고르면
+ * 그때 "다시 확인할 통화 · 처리하셨나요?" 알림을 한 번 보낸다.
+ * ★중요 여부와 상관없이 고른 통화에만. 통화를 지우면 예약도 사라진다.
  */
 object ImportantReminder {
 
@@ -38,15 +32,14 @@ object ImportantReminder {
     private const val PREF = "important_reminder"
     private const val K_PENDING = "pending"
     const val ACTION_FIRE = "com.blackcore.callstar.REMIND_FIRE"
-    private const val RECENT_SEC = 12 * 3600L
 
-    /** 설정 선택지(분). 0 = 끔. */
-    /** 끔 · 10~50분(10분 단위) · 1~24시간(1시간 단위) */
-    val CHOICES = listOf(0) + (1..5).map { it * 10 } + (1..24).map { it * 60 }
-    fun label(min: Int) = when {
-        min <= 0 -> "끔"
-        min < 60 -> "${min}분 뒤"
-        else -> "${min / 60}시간 뒤"
+    val HOURS = (0..24).toList()
+    val MINUTES = listOf(0, 10, 20, 30, 40, 50)
+
+    /** "8시간 30분" / "40분" */
+    fun spanLabel(totalMin: Int): String {
+        val h = totalMin / 60; val m = totalMin % 60
+        return listOfNotNull(if (h > 0) "${h}시간" else null, if (m > 0 || h == 0) "${m}분" else null).joinToString(" ")
     }
 
     private data class Item(val id: Long, val due: Long)
@@ -68,20 +61,18 @@ object ImportantReminder {
         )?.use { if (it.moveToFirst()) it.getLong(0) else null }
     } catch (e: Exception) { null }
 
-    /** ★중요 저장 직후 호출(IO 스레드). 조건이 맞으면 예약. */
-    fun onMarkedKeep(context: Context, id: Long) {
+    /** 이 통화를 지금부터 minutes 분 뒤에 알림. 0 이하면 취소. */
+    fun set(context: Context, id: Long, minutes: Int) {
         val app = context.applicationContext
-        val min = AppPrefs.remindMinutes(app)
-        if (min <= 0) return
-        val call = callTimeSec(app, id) ?: return
-        val now = System.currentTimeMillis()
-        if (now / 1000 - call > RECENT_SEC) return
-        val list = load(app).filterNot { it.id == id } + Item(id, now + min * 60_000L)
-        save(app, list)
+        val rest = load(app).filterNot { it.id == id }
+        save(app, if (minutes > 0) rest + Item(id, System.currentTimeMillis() + minutes * 60_000L) else rest)
         reschedule(app)
     }
 
-    /** ★ 해제·삭제 시 예약 취소. */
+    /** 예약된 통화 id → 알림 시각(ms) */
+    fun dueMap(context: Context): Map<Long, Long> = load(context.applicationContext).associate { it.id to it.due }
+
+    /** 삭제 시 예약 취소. */
     fun cancel(context: Context, ids: Collection<Long>) {
         val app = context.applicationContext
         val cur = load(app)
@@ -119,8 +110,6 @@ object ImportantReminder {
             val db = AppDatabase.get(app)
             runBlocking {
                 due.forEach { item ->
-                    val r = db.ratingDao().ratingFor(item.id)
-                    if (r != Rating.KEEP) return@forEach          // 그 사이 해제됨
                     val name = CallRecordingFinder.currentName(app, item.id) ?: return@forEach   // 지워짐
                     val memo = db.memoDao().get(item.id)?.takeIf { it.displayName == name }?.memo
                     show(app, item.id, memo ?: AutoMarkRules.callerLabel(name), callTimeSec(app, item.id))
@@ -133,8 +122,8 @@ object ImportantReminder {
     private fun show(c: Context, id: Long, who: String, callSec: Long?) {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "★중요 다시 알림", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "★중요로 표시한 통화를 정해 둔 시간 뒤 한 번 더 알려 줘요"
+            NotificationChannel(CHANNEL, "통화 다시 알림", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "목록에서 다시 알림을 정해 둔 통화를 그 시간에 알려 줘요"
             }
         )
         val at = callSec?.let { SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(it * 1000)) }
@@ -146,7 +135,7 @@ object ImportantReminder {
         )
         val n = NotificationCompat.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_rating)
-            .setContentTitle("★ 아까 중요 통화 · $who")
+            .setContentTitle("⏰ 다시 확인할 통화 · $who")
             .setContentText((if (at != null) "$at 통화 · " else "") + "처리하셨나요? 탭해서 다시 들어 보세요")
             .setContentIntent(open)
             .setAutoCancel(true)

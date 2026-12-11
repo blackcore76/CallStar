@@ -23,6 +23,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -255,6 +258,7 @@ private fun CallStarApp(
     var rows by remember { mutableStateOf<List<CallRow>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var laterOnly by remember { mutableStateOf(false) }
+    var reminders by remember { mutableStateOf(ImportantReminder.dueMap(ctx)) }   // 통화별 다시 알림 시각
     var keepFirst by remember { mutableStateOf(AppPrefs.sortImportantFirst(ctx)) }   // 정렬: ★중요 먼저
     var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var status by remember { mutableStateOf("") }
@@ -312,6 +316,7 @@ private fun CallStarApp(
         loading = true
         scope.launch {
             rows = CallListRepository.load(ctx)
+            reminders = ImportantReminder.dueMap(ctx)
             selected = selected intersect rows.map { it.recording.id }.toSet()
             // 앱에서 마킹/삭제한 건을 알림 대기열에도 반영(카운트/표시 동기화)
             NotificationHelper.reconcile(ctx, rows.filter { it.rating == null }.map { it.recording.id }.toSet())
@@ -562,22 +567,23 @@ private fun CallStarApp(
         // 컨트롤 바: 필터 토글 + 전체선택
         val visibleIds = visible.map { it.recording.id }.toSet()
         val allSelected = visibleIds.isNotEmpty() && selected.containsAll(visibleIds)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = laterOnly, onCheckedChange = { laterOnly = it })
-            Spacer(Modifier.width(6.dp))
-            Text("정리후보만", style = typography.bodyMedium)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PickChip("★중요 먼저", selected = keepFirst, modifier = Modifier.weight(1f)) {
                 keepFirst = !keepFirst
                 AppPrefs.setSortImportantFirst(ctx, keepFirst)
-            }) { Text(if (keepFirst) "↕ ★중요 먼저" else "↕ 최신순") }
-            OutlinedButton(
-                onClick = {
-                    selected = if (allSelected) selected - visibleIds else selected + visibleIds
-                },
-                enabled = visibleIds.isNotEmpty(),
-            ) { Text(if (allSelected) "전체해제" else "전체선택") }
+            }
+            PickChip("△정리후보만", selected = laterOnly, modifier = Modifier.weight(1f)) {
+                laterOnly = !laterOnly
+            }
+            PickChip(
+                if (allSelected) "전체해제" else "전체선택",
+                selected = allSelected,
+                modifier = Modifier.weight(1f),
+            ) {
+                if (visibleIds.isNotEmpty()) selected = if (allSelected) selected - visibleIds else selected + visibleIds
+            }
         }
+        Spacer(Modifier.height(8.dp))
 
         // 알림이 꺼져 있으면 통화 후 표시 알림이 안 온다 → 눈에 띄게 알려준다
         if (!overlayMode && !notiOn) {
@@ -593,7 +599,7 @@ private fun CallStarApp(
         // 안내/상태 (일괄 액션은 화면 하단 바로 이동)
         Text(
             if (status.isNotEmpty()) status
-            else "항목 탭 = 재생·분류 · 체크 = 여러 개 골라 아래에서 일괄 처리",
+            else "누르면 재생·분류 · 체크하면 한꺼번에 처리",
             style = typography.bodySmall,
             color = Color(0xFF9E9E9E),
         )
@@ -636,6 +642,7 @@ private fun CallStarApp(
                             else selected + row.recording.id
                         },
                         onOpen = { actionRow = row },
+                        remindAt = reminders[row.recording.id],
                     )
                 }
                 item { Spacer(Modifier.height(8.dp)) }
@@ -696,6 +703,11 @@ private fun CallStarApp(
             onMemo = {
                 actionRow = null
                 memoRow = row
+            },
+            remindAt = reminders[row.recording.id],
+            onRemind = { min ->
+                ImportantReminder.set(ctx, row.recording.id, min)
+                reminders = ImportantReminder.dueMap(ctx)
             },
             onDelete = {
                 val id = row.recording.id
@@ -800,14 +812,88 @@ private fun SelectionBar(
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onClear) { Text("해제") }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onKeep, modifier = Modifier.weight(1f)) { Text("★ 중요") }
-            OutlinedButton(onClick = onLater, modifier = Modifier.weight(1f)) { Text("△ 정리") }
-            OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
-                Text("🗑 삭제", color = DeleteRed)
+        val pad = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(onClick = onKeep, modifier = Modifier.weight(1f), contentPadding = pad) {
+                Text("★ 중요", maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(onClick = onLater, modifier = Modifier.weight(1f), contentPadding = pad) {
+                Text("△ 정리", maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1.25f), contentPadding = pad) {
+                Text("🗑 녹음 삭제", color = DeleteRed, maxLines = 1, softWrap = false)
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** 통화별 다시 알림: [N시간 ▾] [M분 ▾] → 고르는 즉시 예약, "8시간 30분 뒤(오후 11:05)" 안내 */
+@Composable
+private fun RemindPicker(remindAt: Long?, onRemind: (Int) -> Unit) {
+    // 남은 시간을 10분 단위로 반올림해 드롭다운 초기값으로
+    // 창을 열 때 한 번만: 남은 시간을 10분 단위로 반올림해 초기값
+    val left10 = remindAt?.let { ((((it - System.currentTimeMillis()) / 60_000L).toInt() + 5) / 10 * 10).coerceIn(0, 24 * 60) } ?: 0
+    var h by remember { mutableStateOf(left10 / 60) }
+    var m by remember { mutableStateOf(left10 % 60) }
+    var openH by remember { mutableStateOf(false) }
+    var openM by remember { mutableStateOf(false) }
+    fun apply(nh: Int, nm: Int) {
+        h = nh; m = if (nh >= 24) 0 else nm
+        onRemind(h * 60 + m)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Text("⏰ 다시 알림", style = typography.labelLarge)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { openH = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) { Text("${h}시간", Modifier.weight(1f), maxLines = 1); Text("▾") }
+                DropdownMenu(openH, { openH = false }, Modifier.heightIn(max = 320.dp)) {
+                    ImportantReminder.HOURS.forEach { v ->
+                        DropdownMenuItem(text = { Text("${v}시간") }, onClick = { openH = false; apply(v, m) })
+                    }
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { openM = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = h < 24,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) { Text("${m}분", Modifier.weight(1f), maxLines = 1); Text("▾") }
+                DropdownMenu(openM, { openM = false }) {
+                    ImportantReminder.MINUTES.forEach { v ->
+                        DropdownMenuItem(text = { Text("${v}분") }, onClick = { openM = false; apply(h, v) })
+                    }
+                }
+            }
+        }
+        val total = h * 60 + m
+        if (remindAt != null && total > 0) {
+            val at = java.util.Calendar.getInstance().apply { timeInMillis = remindAt }
+            val nextDay = at.get(java.util.Calendar.DAY_OF_YEAR) !=
+                java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
+            val clock = java.text.SimpleDateFormat("a h:mm", java.util.Locale.KOREA).format(at.time)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${ImportantReminder.spanLabel(total)} 뒤 · ${if (nextDay) "내일 " else ""}$clock",
+                    style = typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { h = 0; m = 0; onRemind(0) }) { Text("취소") }
+            }
+        } else {
+            Text(
+                "고른 시간 뒤에 한 번 더 알려 드려요",
+                style = typography.bodySmall,
+                color = Color(0xFF9E9E9E),
+            )
+        }
     }
 }
 
@@ -819,6 +905,8 @@ private fun ItemActionDialog(
     onLater: () -> Unit,
     onClearRating: () -> Unit,
     onMemo: () -> Unit,
+    remindAt: Long?,
+    onRemind: (Int) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -843,18 +931,21 @@ private fun ItemActionDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text(row.memo ?: shortCallName(row.recording.displayName), style = typography.titleSmall)
-                if (row.memo != null) {
-                    Text(
-                        shortCallName(row.recording.displayName),
-                        style = typography.bodySmall,
-                        color = Color(0xFF9E9E9E),
-                    )
-                }
+                val who = AutoMarkRules.callerLabel(row.recording.displayName).ifBlank { shortCallName(row.recording.displayName) }
+                Text(row.memo ?: who, style = typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    (if (row.memo != null) "$who · " else "") +
+                        "${formatRowWhen(row.recording.dateModifiedSec)} · ${formatDurKo(row.recording.durationMs)}",
+                    style = typography.bodySmall,
+                    color = Color(0xFF9E9E9E),
+                )
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
                     onClick = onKeep,
                     modifier = Modifier.fillMaxWidth(),
@@ -873,10 +964,13 @@ private fun ItemActionDialog(
                     onClick = onMemo,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (row.memo == null) "✏ 메모 달기" else "✏ 메모 고치기") }
+
+                RemindPicker(remindAt = remindAt, onRemind = onRemind)
+
                 OutlinedButton(
                     onClick = onDelete,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("🗑 이 통화 삭제", color = DeleteRed) }
+                ) { Text("🗑 녹음 삭제", color = DeleteRed) }
 
                 Spacer(Modifier.height(4.dp))
                 // 하단 라인: ▶ 재생하기(좌) ↔ 닫기(우)
@@ -929,6 +1023,7 @@ private fun CallRowItem(
     blinkAlpha: Float,        // 깜빡임 강도(0~1)
     onToggleSelect: () -> Unit,
     onOpen: () -> Unit,
+    remindAt: Long? = null,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     // 오늘 미분류면 테두리 표시. 알림 진입 직후엔 깜빡이고, 이후엔 그날 내내 정적 유지.
@@ -952,51 +1047,44 @@ private fun CallRowItem(
             Checkbox(checked = checked, onCheckedChange = { onToggleSelect() })  // 체크 → 일괄 처리 선택
             Spacer(Modifier.width(2.dp))
             Column(Modifier.weight(1f)) {
+                // 제목: 메모 > 상대(이름·번호). 날짜·시각은 아래 줄에 있으니 파일명 꼬리(_YYMMDD_HHMMSS.m4a)는 뺀다.
+                val who = AutoMarkRules.callerLabel(row.recording.displayName).ifBlank { shortCallName(row.recording.displayName) }
+                Text(
+                    row.memo ?: who,
+                    style = typography.bodyMedium,
+                    fontWeight = if (row.memo != null) FontWeight.SemiBold else null,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (row.memo != null) {
-                    // 메모가 있으면 제목처럼 크게, 원본 이름은 작게
                     Text(
-                        row.memo,
-                        style = typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        shortCallName(row.recording.displayName),
+                        who,
                         style = typography.bodySmall,
                         color = Color(0xFF9E9E9E),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                Text(
+                    "${formatRowWhen(row.recording.dateModifiedSec)} · ${formatDurKo(row.recording.durationMs)}",
+                    style = typography.bodySmall,
+                    color = Color(0xFF9E9E9E),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                RatingBadge(row.rating)
+                if (remindAt != null) {
                     Text(
-                        "${formatYMD(row.recording.dateModifiedSec)} ${formatHM(row.recording.dateModifiedSec)} · " +
-                            formatDurKo(row.recording.durationMs),
-                        style = typography.bodySmall,
-                        color = Color(0xFF9E9E9E),
-                    )
-                } else {
-                    Text(
-                        // 기기별 접두어 정리: "통화 녹음 X" / "통화 X" → "X"
-                        shortCallName(row.recording.displayName),
-                        style = typography.bodyMedium,
+                        "⏰ " + java.text.SimpleDateFormat("H:mm", java.util.Locale.KOREA).format(java.util.Date(remindAt)),
+                        style = typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    // 1줄: 연월일 / 2줄: 시각 · 길이
-                    Text(
-                        formatYMD(row.recording.dateModifiedSec),
-                        style = typography.bodySmall,
-                        color = Color(0xFF9E9E9E),
-                    )
-                    Text(
-                        "${formatHM(row.recording.dateModifiedSec)} · ${formatDurKo(row.recording.durationMs)}",
-                        style = typography.bodySmall,
-                        color = Color(0xFF9E9E9E),
                     )
                 }
             }
-            Spacer(Modifier.width(6.dp))
-            RatingBadge(row.rating)
         }
     }
 }
@@ -1092,8 +1180,6 @@ private fun SettingsPanel(
                 Switch(checked = highlightEnabled, onCheckedChange = { onToggleHighlight() })
             }
 
-            Spacer(Modifier.height(6.dp))
-            RemindSection()
 
             Spacer(Modifier.height(6.dp))
             Text("화면 테마", style = typography.titleMedium)
@@ -1151,14 +1237,19 @@ private fun SettingsPanel(
                     )
                     Text("백업 폴더: " + (backupFolder ?: "미지정"), style = typography.bodyMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onPickFolder, modifier = Modifier.weight(1f)) {
-                            Text("백업 폴더 지정")
+                        OutlinedButton(
+                            onClick = onPickFolder,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Text("백업 폴더 지정", maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = onOpenBackup,
                             enabled = backupFolder != null,
                             modifier = Modifier.weight(1f),
-                        ) { Text("백업 통화 보기") }
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) { Text("백업 통화 보기", maxLines = 1, softWrap = false) }
                     }
 
                     HorizontalDivider(Modifier.padding(vertical = 2.dp))
@@ -1394,7 +1485,7 @@ private fun BackupBrowser(modifier: Modifier = Modifier, onBack: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text("백업함", style = typography.headlineSmall)
                 Text(
-                    "★중요로 백업된 통화 · 들어보고 필요 없으면 삭제",
+                    "★중요로 백업된 통화 · 눌러서 듣기",
                     style = typography.bodySmall,
                     color = Color(0xFF9E9E9E),
                 )
@@ -1622,7 +1713,7 @@ private fun PermissionGate(
         )
         SetupStep("1", "권한 허용", "전화 상태 · 오디오 읽기 · 알림 권한을 허용해 주세요.")
         SetupStep("2", "갤럭시 통화 자동 녹음 켜기", "전화 앱 → ⋮ → 설정 → 통화 녹음 → 통화 자동 녹음")
-        SetupStep("3", "통화 후 알림에서 표시", "★중요 · △정리후보 · 🗑삭제 중 하나만 누르면 끝이에요.")
+        SetupStep("3", "통화 후 알림에서 표시", "★중요 · △정리후보 · 🗑녹음 삭제 중 하나만 누르면 끝이에요.")
         Text(
             "통화서랍은 통화를 녹음하지 않고, 녹음 파일을 어디에도 보내지 않아요.",
             style = typography.bodySmall,
@@ -1708,6 +1799,14 @@ private fun NoticeCard(title: String, body: String, action: String, onAction: ()
 
 // ---- 포맷 ----
 
+/** 목록용 짧은 날짜: 올해면 "12월 5일 (토) 22:13", 아니면 "25.12.05 (금) 22:13" */
+private fun formatRowWhen(sec: Long): String {
+    if (sec <= 0) return "-"
+    val d = Date(sec * 1000L)
+    val sameYear = SimpleDateFormat("yyyy", Locale.KOREA).let { it.format(d) == it.format(Date()) }
+    return SimpleDateFormat(if (sameYear) "M월 d일 (E) HH:mm" else "yy.MM.dd (E) HH:mm", Locale.KOREA).format(d)
+}
+
 private fun formatYMD(sec: Long): String =
     if (sec <= 0) "-"
     else SimpleDateFormat("yyyy년 MM월 dd일", Locale.KOREA).format(Date(sec * 1000L))
@@ -1747,9 +1846,11 @@ private fun PickChip(label: String, selected: Boolean, modifier: Modifier = Modi
         color = if (selected) accent else Color.Transparent,
         border = BorderStroke(1.dp, if (selected) accent else Color(0x55808080)),
     ) {
-        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(vertical = 8.dp, horizontal = 2.dp), contentAlignment = Alignment.Center) {
             Text(
                 label,
+                maxLines = 1,
+                softWrap = false,
                 style = typography.labelLarge,
                 color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
             )
@@ -1758,56 +1859,6 @@ private fun PickChip(label: String, selected: Boolean, modifier: Modifier = Modi
 }
 
 /** 설정 > 플러스 박스 안의 자동 정리 구역. 설정값은 AppPrefs에 바로 저장하고 예약을 다시 잡는다. */
-/** ★중요 다시 알림 설정(기본 끔). */
-@Composable
-private fun RemindSection() {
-    val ctx = LocalContext.current
-    var min by remember { mutableStateOf(AppPrefs.remindMinutes(ctx)) }
-    Text("★중요 다시 알림", style = typography.titleMedium)
-    Text(
-        "★중요로 표시한 통화를 정해 둔 시간 뒤 \"처리하셨나요?\" 하고 한 번 더 알려 줘요. " +
-            "회신·납품 확인처럼 할 일을 깜빡하지 않게요. (통화 후 12시간 안에 ★한 것만, 자동 중요 표시는 제외)",
-        style = typography.bodySmall,
-        color = Color(0xFF9E9E9E),
-    )
-    Spacer(Modifier.height(6.dp))
-    var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(ImportantReminder.label(min), modifier = Modifier.weight(1f))
-            Text("▾")
-        }
-        androidx.compose.material3.DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            modifier = Modifier.heightIn(max = 360.dp),
-        ) {
-            ImportantReminder.CHOICES.forEach { m ->
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text((if (m == min) "✓ " else "    ") + ImportantReminder.label(m)) },
-                    onClick = {
-                        min = m
-                        AppPrefs.setRemindMinutes(ctx, m)
-                        open = false
-                    },
-                )
-            }
-        }
-    }
-    if (min > 0) {
-        // 지금 ★ 누르면 언제 오는지 바로 보이게
-        val now = java.util.Calendar.getInstance()
-        val t = java.util.Calendar.getInstance().apply { timeInMillis = now.timeInMillis + min * 60_000L }
-        val nextDay = t.get(java.util.Calendar.DAY_OF_YEAR) != now.get(java.util.Calendar.DAY_OF_YEAR)
-        val at = java.text.SimpleDateFormat("a h:mm", java.util.Locale.KOREA).format(t.time)
-        Text(
-            "지금 ★중요로 표시하면 ${if (nextDay) "내일 " else ""}$at 쯤 알려 드려요",
-            style = typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-}
-
 @Composable
 private fun AutoCleanSection(onOpenTrash: () -> Unit) {
     val ctx = LocalContext.current

@@ -108,10 +108,6 @@ object AppPrefs {
 
     // ── 자동 정리(플러스): 정해진 요일·새벽 시간에 △정리후보를 휴지통으로 ──────────
 
-    /** ★중요 다시 알림(분). 0 = 끔(기본). */
-    fun remindMinutes(c: Context) = sp(c).getInt("remind_min", 0)
-    fun setRemindMinutes(c: Context, v: Int) = sp(c).edit().putInt("remind_min", v).apply()
-
     /** 목록 정렬: true = ★중요 먼저, false = 최신순(기본). */
     fun sortImportantFirst(c: Context) = sp(c).getBoolean("sort_keep_first", false)
     fun setSortImportantFirst(c: Context, v: Boolean) = sp(c).edit().putBoolean("sort_keep_first", v).apply()
