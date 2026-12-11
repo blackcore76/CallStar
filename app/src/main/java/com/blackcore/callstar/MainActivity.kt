@@ -104,6 +104,7 @@ import com.blackcore.callstar.ui.LaterGray
 import com.blackcore.callstar.ui.StarGold
 import com.blackcore.callstar.ui.ThemeMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -428,6 +429,12 @@ private fun CallStarApp(
 
     // 자동 정리 결과 알림 탭 → "정리된 통화" 화면
     LaunchedEffect(openTrashSignal) { if (openTrashSignal > 0L) { showSettings = false; showTrash = true } }
+    // 알림(방금 통화·다시 알림)을 눌러 들어오면 백업함·휴지통·설정 화면은 닫고 목록으로
+    LaunchedEffect(fromNotiSignal, remindSignal) {
+        if (fromNotiSignal > 0L || remindSignal.first > 0L) {
+            showSettings = false; showBackup = false; showTrash = false
+        }
+    }
     // 앱을 열 때마다 자동 정리 예약을 다시 맞춘다(업데이트·설정 변경 대비)
     LaunchedEffect(Unit) { AutoClean.reschedule(ctx); TrashNotice.rescheduleAsync(ctx, checkNow = true); scope.launch(kotlinx.coroutines.Dispatchers.IO) { ImportantReminder.catchUp(ctx) } }
 
@@ -445,45 +452,62 @@ private fun CallStarApp(
         return
     }
 
-    val filtered = if (laterOnly) rows.filter { it.rating == Rating.LATER } else rows
+    // ★중요 먼저 / △정리후보만 은 둘 중 하나만 켜진다(동시에 켜면 △만 남아 ★먼저가 의미 없음).
     // ★중요 먼저: ★(최신순) → 미분류(최신순) → △(최신순). 같은 묶음 안은 원래 최신순 유지(안정 정렬).
-    val visible = if (keepFirst) filtered.sortedBy {
-        when (it.rating) { Rating.KEEP -> 0; null -> 1; else -> 2 }
-    } else filtered
+    fun arrange(src: List<CallRow>): List<CallRow> = when {
+        laterOnly -> src.filter { it.rating == Rating.LATER }
+        keepFirst -> src.sortedBy { when (it.rating) { Rating.KEEP -> 0; null -> 1; else -> 2 } }
+        else -> src
+    }
+    val visible = arrange(rows)
     val listState = rememberLazyListState()
     // 정렬/필터를 바꾸면 맨 위로(중간 보다 누르면 바뀐 게 안 보여서)
     var firstSort by remember { mutableStateOf(true) }
     LaunchedEffect(keepFirst, laterOnly) {
         if (firstSort) firstSort = false else listState.scrollToItem(0)
     }
+    // 알림 타고 들어오면 ON_RESUME 새로고침이 끝난 목록을 기다린다(최대 5초).
+    suspend fun awaitFreshRows() {
+        kotlinx.coroutines.delay(300)
+        kotlinx.coroutines.withTimeoutOrNull(5000) {
+            androidx.compose.runtime.snapshotFlow { !loading && rows.isNotEmpty() }.first { it }
+        }
+    }
     // 다시 알림 타고 들어오면: 필터 풀고 그 통화로 이동 + 배지에 노란 테두리
     var remindFocus by remember { mutableStateOf<Long?>(null) }
     var remindConsumed by remember { mutableStateOf(0L) }
-    LaunchedEffect(remindSignal, rows) {
+    LaunchedEffect(remindSignal) {
         val (rid, at) = remindSignal
-        if (rid > 0 && at > remindConsumed && rows.isNotEmpty()) {
+        if (rid > 0 && at > remindConsumed) {
             remindConsumed = at
+            awaitFreshRows()
             showSettings = false
             laterOnly = false
             remindFocus = rid
-            kotlinx.coroutines.delay(50)
-            val idx = visible.indexOfFirst { it.recording.id == rid }
-            if (idx >= 0) listState.animateScrollToItem(idx)
+            kotlinx.coroutines.delay(80)
+            val idx = arrange(rows).indexOfFirst { it.recording.id == rid }   // 필터 푼 뒤 목록 기준
+            if (idx >= 0) listState.animateScrollToItem(idx) else listState.scrollToItem(0)
         }
     }
 
     // 알림에서 눌러 진입할 때(설정 켜짐 시) "오늘 미분류" 통화로 스크롤 + 2번 반짝(총 2초).
     // 반짝임 후에는 정적 테두리가 그대로 유지된다(오늘 미분류 조건은 목록 렌더에서 판단).
     // fromNotiSignal 은 알림 탭 순간에만 갱신되므로 일반 실행/새로고침엔 반짝이지 않는다.
-    LaunchedEffect(fromNotiSignal, rows) {
-        if (fromNotiSignal > hlConsumedSignal && rows.isNotEmpty()) {
+    LaunchedEffect(fromNotiSignal) {
+        if (fromNotiSignal > hlConsumedSignal) {
             hlConsumedSignal = fromNotiSignal
-            if (!AppPrefs.highlightEnabled(ctx)) return@LaunchedEffect
-            val firstIdx = visible.indexOfFirst {
+            awaitFreshRows()   // 뒤에 떠 있던 앱이면 옛 목록엔 방금 통화가 없으니, 새로 읽은 뒤에 위치 잡기
+            // 방금 통화가 보이게: 정리후보만 보기는 풀고(미분류 통화가 숨으니까) 맨 위 또는 그 통화로
+            laterOnly = false
+            remindFocus = null
+            kotlinx.coroutines.delay(80)
+            val list = arrange(rows)
+            val firstIdx = list.indexOfFirst {
                 it.rating == null && DateUtils.isToday(it.recording.dateModifiedSec * 1000L)
             }
+            if (firstIdx >= 0) listState.scrollToItem(firstIdx) else listState.scrollToItem(0)
+            if (!AppPrefs.highlightEnabled(ctx)) return@LaunchedEffect
             if (firstIdx >= 0) {
-                listState.animateScrollToItem(firstIdx)
                 blinking = true
                 hlPulse.snapTo(1f)
                 repeat(2) {                       // 번쩍…번쩍 (2회, 약 2초)
@@ -597,10 +621,12 @@ private fun CallStarApp(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PickChip("★중요 먼저", selected = keepFirst, modifier = Modifier.weight(1f)) {
                 keepFirst = !keepFirst
+                if (keepFirst) laterOnly = false
                 AppPrefs.setSortImportantFirst(ctx, keepFirst)
             }
             PickChip("△정리후보만", selected = laterOnly, modifier = Modifier.weight(1f)) {
                 laterOnly = !laterOnly
+                if (laterOnly && keepFirst) { keepFirst = false; AppPrefs.setSortImportantFirst(ctx, false) }
             }
             PickChip(
                 if (allSelected) "전체해제" else "전체선택",
