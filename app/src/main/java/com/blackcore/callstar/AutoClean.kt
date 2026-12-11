@@ -273,6 +273,7 @@ class AutoCleanBootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 AutoClean.reschedule(context.applicationContext)
                 TrashNotice.rescheduleAsync(context)
+                ImportantReminder.reschedule(context.applicationContext)
             }
         }
     }

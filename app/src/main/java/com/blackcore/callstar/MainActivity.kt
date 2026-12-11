@@ -254,6 +254,7 @@ private fun CallStarApp(
     var rows by remember { mutableStateOf<List<CallRow>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var laterOnly by remember { mutableStateOf(false) }
+    var keepFirst by remember { mutableStateOf(AppPrefs.sortImportantFirst(ctx)) }   // 정렬: ★중요 먼저
     var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var status by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -415,7 +416,7 @@ private fun CallStarApp(
     // 자동 정리 결과 알림 탭 → "정리된 통화" 화면
     LaunchedEffect(openTrashSignal) { if (openTrashSignal > 0L) { showSettings = false; showTrash = true } }
     // 앱을 열 때마다 자동 정리 예약을 다시 맞춘다(업데이트·설정 변경 대비)
-    LaunchedEffect(Unit) { AutoClean.reschedule(ctx); TrashNotice.rescheduleAsync(ctx, checkNow = true) }
+    LaunchedEffect(Unit) { AutoClean.reschedule(ctx); TrashNotice.rescheduleAsync(ctx, checkNow = true); ImportantReminder.reschedule(ctx) }
 
     if (showTrash) {
         TrashBrowser(modifier = modifier, onBack = { showTrash = false; refresh() })
@@ -431,7 +432,11 @@ private fun CallStarApp(
         return
     }
 
-    val visible = if (laterOnly) rows.filter { it.rating == Rating.LATER } else rows
+    val filtered = if (laterOnly) rows.filter { it.rating == Rating.LATER } else rows
+    // ★중요 먼저: ★(최신순) → 미분류(최신순) → △(최신순). 같은 묶음 안은 원래 최신순 유지(안정 정렬).
+    val visible = if (keepFirst) filtered.sortedBy {
+        when (it.rating) { Rating.KEEP -> 0; null -> 1; else -> 2 }
+    } else filtered
     val listState = rememberLazyListState()
 
     // 알림에서 눌러 진입할 때(설정 켜짐 시) "오늘 미분류" 통화로 스크롤 + 2번 반짝(총 2초).
@@ -559,8 +564,12 @@ private fun CallStarApp(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = laterOnly, onCheckedChange = { laterOnly = it })
             Spacer(Modifier.width(6.dp))
-            Text("정리후보만 보기", style = typography.bodyMedium)
+            Text("정리후보만", style = typography.bodyMedium)
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = {
+                keepFirst = !keepFirst
+                AppPrefs.setSortImportantFirst(ctx, keepFirst)
+            }) { Text(if (keepFirst) "↕ ★중요 먼저" else "↕ 최신순") }
             OutlinedButton(
                 onClick = {
                     selected = if (allSelected) selected - visibleIds else selected + visibleIds
@@ -1081,6 +1090,9 @@ private fun SettingsPanel(
                 }
                 Switch(checked = highlightEnabled, onCheckedChange = { onToggleHighlight() })
             }
+
+            Spacer(Modifier.height(6.dp))
+            RemindSection()
 
             Spacer(Modifier.height(6.dp))
             Text("화면 테마", style = typography.titleMedium)
@@ -1745,6 +1757,29 @@ private fun PickChip(label: String, selected: Boolean, modifier: Modifier = Modi
 }
 
 /** 설정 > 플러스 박스 안의 자동 정리 구역. 설정값은 AppPrefs에 바로 저장하고 예약을 다시 잡는다. */
+/** ★중요 다시 알림 설정(기본 끔). */
+@Composable
+private fun RemindSection() {
+    val ctx = LocalContext.current
+    var min by remember { mutableStateOf(AppPrefs.remindMinutes(ctx)) }
+    Text("★중요 다시 알림", style = typography.titleMedium)
+    Text(
+        "★중요로 표시한 통화를 정해 둔 시간 뒤 \"처리하셨나요?\" 하고 한 번 더 알려 줘요. " +
+            "회신·견적처럼 할 일을 깜빡하지 않게요. (방금 통화만, 자동 중요 표시는 제외)",
+        style = typography.bodySmall,
+        color = Color(0xFF9E9E9E),
+    )
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ImportantReminder.CHOICES.forEach { m ->
+            PickChip(ImportantReminder.label(m), selected = m == min, modifier = Modifier.weight(1f)) {
+                min = m
+                AppPrefs.setRemindMinutes(ctx, m)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AutoCleanSection(onOpenTrash: () -> Unit) {
     val ctx = LocalContext.current

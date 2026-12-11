@@ -25,7 +25,7 @@ object RatingStore {
     }
 
     /** 목록용: 저장 완료를 기다리는 버전(호출부에서 refresh 하기 위함). */
-    suspend fun saveNow(context: Context, recording: CallRecording, rating: Int): Boolean {
+    suspend fun saveNow(context: Context, recording: CallRecording, rating: Int, remind: Boolean = true): Boolean {
         val app = context.applicationContext
         // _ID 가 유효할 때만 저장 (미리보기 샘플의 id=-1 은 건너뜀)
         if (recording.id <= 0L) {
@@ -45,6 +45,10 @@ object RatingStore {
                     )
                 )
                 Log.d(TAG, "저장 완료: id=${recording.id}, rating=$rating, ${recording.displayName}")
+
+                // ★중요 다시 알림(설정 켜짐 + 최근 통화일 때만) / ★가 아니면 예약 취소
+                if (rating == Rating.KEEP && remind) com.blackcore.callstar.ImportantReminder.onMarkedKeep(app, recording.id)
+                else if (rating != Rating.KEEP) com.blackcore.callstar.ImportantReminder.cancel(app, listOf(recording.id))
 
                 // 중요(★)면 플러스 백업 시도 (내부에서 플러스/폴더 자격 검사)
                 if (rating == Rating.KEEP) {

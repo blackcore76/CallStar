@@ -188,6 +188,11 @@ object NotificationHelper {
         }
     }
 
+    /** 사용자가 알림을 밀어서 지웠을 때: 대기열만 비운다(알림은 이미 사라짐). */
+    fun onUserDismissed(context: Context) {
+        saveQueue(context, emptyList())
+    }
+
     /** 대기열 전체 비우고 알림 제거(설정에서 알림 방식 끌 때 등). */
     fun clearAll(context: Context) {
         saveQueue(context, emptyList())
@@ -208,7 +213,11 @@ object NotificationHelper {
         // 가장 최근(맨 뒤) 통화를 먼저 보여준다 — 방금 통화라 기억이 선명하다.
         val head = q.last()
         val remaining = q.size - 1
-        val name = head.name.removePrefix("통화 녹음 ").removePrefix("통화 ")
+        val name = AutoMarkRules.callerLabel(head.name)
+        // 파일명 끝 _YYMMDD_HHMMSS 에서 통화 시각(HH:mm)
+        val time = Regex("_\\d{6}_(\\d{2})(\\d{2})\\d{2}\\.").find(head.name)
+            ?.let { "${it.groupValues[1]}:${it.groupValues[2]}" }
+        val who = if (time != null) "$name $time" else name
 
         fun actionIntent(action: String, reqOffset: Int): PendingIntent {
             val i = Intent(context, NotificationActionReceiver::class.java).apply {
@@ -234,12 +243,18 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val title = if (remaining > 0) "방금 통화 · $name  (외 ${remaining}건)" else "방금 통화 · $name"
+        val title = if (remaining > 0) "방금 통화 · $who  (외 ${remaining}건)" else "방금 통화 · $who"
         val text = if (remaining > 0) {
-            "중요도를 남겨주세요 · 처리하면 남은 ${remaining}건이 이어서 떠요"
+            "중요도를 남겨주세요 · 처리하면 남은 ${remaining}건이 이어서 떠요 · 밀어서 지우면 모두 정리"
         } else {
-            "중요도를 남겨주세요"
+            "중요도를 남겨주세요 · 나중에 하려면 밀어서 지우세요"
         }
+        // 밀어서 지우면 대기열도 비운다(안 고른 통화는 앱 목록에 '오늘 미분류' 테두리로 남음)
+        val dismissPI = PendingIntent.getBroadcast(
+            context, 4,
+            Intent(context, NotificationActionReceiver::class.java).setAction(NotificationActionReceiver.ACTION_DISMISS),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_rating)
@@ -247,8 +262,9 @@ object NotificationHelper {
             .setContentText(text)
             .addAction(0, "★ 중요", actionIntent(NotificationActionReceiver.ACTION_KEEP, 1))
             .addAction(0, "△ 정리후보", actionIntent(NotificationActionReceiver.ACTION_LATER, 2))
-            .addAction(0, "🗑 삭제", actionIntent(NotificationActionReceiver.ACTION_DELETE, 3))
+            .addAction(0, "🗑 녹음 삭제", actionIntent(NotificationActionReceiver.ACTION_DELETE, 3))
             .setContentIntent(contentPI)
+            .setDeleteIntent(dismissPI)
             .setAutoCancel(false)
             // alert=false 면 기존 알림을 조용히 갱신(소리/헤드업 재발생 없음).
             .setOnlyAlertOnce(!alert)

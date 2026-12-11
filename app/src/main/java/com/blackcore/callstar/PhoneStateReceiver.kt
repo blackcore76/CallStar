@@ -110,6 +110,7 @@ class PhoneStateReceiver : BroadcastReceiver() {
                             kotlinx.coroutines.runBlocking {
                                 com.blackcore.callstar.data.RatingStore.saveNow(
                                     appContext, rec, com.blackcore.callstar.data.Rating.KEEP,
+                                    remind = false,   // 자동 표시는 사용자가 고른 게 아니라 다시 알림 제외
                                 )
                             }
                             Log.d(TAG, "자동 중요 마킹: '${autoKw}' 매칭 → ${rec.displayName}")

@@ -22,12 +22,17 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_KEEP = "com.blackcore.callstar.KEEP"
         const val ACTION_LATER = "com.blackcore.callstar.LATER"
         const val ACTION_DELETE = "com.blackcore.callstar.DELETE"
+        const val ACTION_DISMISS = "com.blackcore.callstar.DISMISS"
         const val EXTRA_ID = "id"
         const val EXTRA_NAME = "name"
         const val EXTRA_NOTIF_ID = "notif_id"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_DISMISS) {
+            NotificationHelper.onUserDismissed(context.applicationContext)
+            return
+        }
         val id = intent.getLongExtra(EXTRA_ID, -1L)
         val name = intent.getStringExtra(EXTRA_NAME).orEmpty()
         if (id <= 0L) return

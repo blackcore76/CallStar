@@ -72,6 +72,11 @@
             android:name=".TrashNoticeReceiver"
             android:exported="false" />
 
+        <!-- ★중요 다시 알림 -->
+        <receiver
+            android:name=".ImportantReminderReceiver"
+            android:exported="false" />
+
         <!-- 재부팅·업데이트 후 자동 정리 예약 복구 -->
         <receiver
             android:name=".AutoCleanBootReceiver"

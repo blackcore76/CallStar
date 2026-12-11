@@ -59,5 +59,6 @@ object CallListRepository {
     /** 삭제 확정 후 DB 별점도 정리 (MediaStore 에서 사라지면 다음 load 에서도 정리되지만 즉시 반영) */
     suspend fun forgetRatings(context: Context, ids: List<Long>) = withContext(Dispatchers.IO) {
         if (ids.isNotEmpty()) AppDatabase.get(context).ratingDao().deleteByIds(ids)
+        com.blackcore.callstar.ImportantReminder.cancel(context, ids)
     }
 }
