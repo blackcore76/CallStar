@@ -25,7 +25,7 @@ import java.util.Locale
 /**
  * ★중요 다시 알림(후속 조치 리마인더). 기본 꺼짐.
  *
- * ★중요로 표시한 '최근' 통화(통화 후 6시간 이내)에 대해, 설정한 시간 뒤
+ * ★중요로 표시한 '최근' 통화(통화 후 12시간 이내)에 대해, 설정한 시간 뒤
  * "아까 중요 통화 · 처리하셨나요?" 알림을 한 번 보낸다.
  * - 오래된 통화를 몰아서 ★로 바꿀 때 알림이 쏟아지지 않게 최근 통화만.
  * - 자동 중요 표시(등록 번호/이름)는 사용자가 직접 고른 게 아니라서 제외.
@@ -38,11 +38,16 @@ object ImportantReminder {
     private const val PREF = "important_reminder"
     private const val K_PENDING = "pending"
     const val ACTION_FIRE = "com.blackcore.callstar.REMIND_FIRE"
-    private const val RECENT_SEC = 6 * 3600L
+    private const val RECENT_SEC = 12 * 3600L
 
     /** 설정 선택지(분). 0 = 끔. */
-    val CHOICES = listOf(0, 30, 60, 180)
-    fun label(min: Int) = when (min) { 0 -> "끔"; 30 -> "30분"; 60 -> "1시간"; 180 -> "3시간"; else -> "${min}분" }
+    /** 끔 · 10~50분(10분 단위) · 1~24시간(1시간 단위) */
+    val CHOICES = listOf(0) + (1..5).map { it * 10 } + (1..24).map { it * 60 }
+    fun label(min: Int) = when {
+        min <= 0 -> "끔"
+        min < 60 -> "${min}분 뒤"
+        else -> "${min / 60}시간 뒤"
+    }
 
     private data class Item(val id: Long, val due: Long)
 

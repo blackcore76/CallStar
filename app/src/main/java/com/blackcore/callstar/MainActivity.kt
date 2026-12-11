@@ -23,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -1765,18 +1766,45 @@ private fun RemindSection() {
     Text("★중요 다시 알림", style = typography.titleMedium)
     Text(
         "★중요로 표시한 통화를 정해 둔 시간 뒤 \"처리하셨나요?\" 하고 한 번 더 알려 줘요. " +
-            "회신·견적처럼 할 일을 깜빡하지 않게요. (방금 통화만, 자동 중요 표시는 제외)",
+            "회신·납품 확인처럼 할 일을 깜빡하지 않게요. (통화 후 12시간 안에 ★한 것만, 자동 중요 표시는 제외)",
         style = typography.bodySmall,
         color = Color(0xFF9E9E9E),
     )
     Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ImportantReminder.CHOICES.forEach { m ->
-            PickChip(ImportantReminder.label(m), selected = m == min, modifier = Modifier.weight(1f)) {
-                min = m
-                AppPrefs.setRemindMinutes(ctx, m)
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(ImportantReminder.label(min), modifier = Modifier.weight(1f))
+            Text("▾")
+        }
+        androidx.compose.material3.DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.heightIn(max = 360.dp),
+        ) {
+            ImportantReminder.CHOICES.forEach { m ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text((if (m == min) "✓ " else "    ") + ImportantReminder.label(m)) },
+                    onClick = {
+                        min = m
+                        AppPrefs.setRemindMinutes(ctx, m)
+                        open = false
+                    },
+                )
             }
         }
+    }
+    if (min > 0) {
+        // 지금 ★ 누르면 언제 오는지 바로 보이게
+        val now = java.util.Calendar.getInstance()
+        val t = java.util.Calendar.getInstance().apply { timeInMillis = now.timeInMillis + min * 60_000L }
+        val nextDay = t.get(java.util.Calendar.DAY_OF_YEAR) != now.get(java.util.Calendar.DAY_OF_YEAR)
+        val at = java.text.SimpleDateFormat("a h:mm", java.util.Locale.KOREA).format(t.time)
+        Text(
+            "지금 ★중요로 표시하면 ${if (nextDay) "내일 " else ""}$at 쯤 알려 드려요",
+            style = typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
